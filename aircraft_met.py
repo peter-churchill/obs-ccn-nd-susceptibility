@@ -62,6 +62,21 @@ def _files(folder):
                   + glob.glob(os.path.join(folder, "*.ict")))
 
 
+def _wanted(name, desc=""):
+    """True for a variable that read_met might use: a w / T / P / AMS candidate or an AMS flag."""
+    b = base_name(name)
+    if any(b.lower() == w.lower() for g in PREFER.values() for w in g):
+        return True
+    for g in ("w", "T", "P"):
+        pat = GROUPS["p" if g == "P" else g]
+        if re.match(pat["name"], b, re.I) or (desc and re.search(pat["desc"], desc, re.I)):
+            return True
+    core = re.sub(r"^ams_", "", b, flags=re.I)
+    if any(re.match(rf"^({p})(_.*)?$", core, re.I) for p in AMS_SPECIES.values()):
+        return True
+    return bool(re.search(r"ams_?flag|cvi_?enhancement", name, re.I))
+
+
 def _read_nc(path):
     import xarray as xr
     with xr.open_dataset(path) as ds:
@@ -72,6 +87,8 @@ def _read_nc(path):
         cols, units, desc = {}, {}, {}
         for v in ds.data_vars:
             da = ds[v]
+            if not _wanted(v, f"{da.attrs.get('long_name', '')} {da.attrs.get('standard_name', '')}"):
+                continue                                   # only load what read_met can use
             if not da.dims or da.dims[0] != tname or da.dtype.kind not in "fiu":
                 continue
             a = da.values.astype(float)
@@ -89,9 +106,13 @@ def _read_nc(path):
 
 
 def _read_ict(path):
-    from icartt import read_ict
-    df = read_ict(path)
-    h = df.attrs["header"]
+    from icartt import read_header, read_ict
+    _, h = read_header(path)
+    nv = int(re.split(r"[,\s]+", h[9].strip())[0])
+    names = [h[8].split(",")[0].strip()] + [v.split(",")[0].strip() for v in h[12:12 + nv]]
+    keep = [n for n in names[1:] if _wanted(n, next((" ".join(l.split(",")[2:]) for l in h[12:12 + nv]
+                                                     if l.split(",")[0].strip() == n), ""))]
+    df = read_ict(path, usecols=keep or None)
     desc = {}
     for c in df.columns:
         line = next((l for l in h[1:-1] if l.split(",")[0].strip() == c), "")
@@ -107,7 +128,7 @@ def _pick(df, group):
         for n in names:
             if bn[n].lower() == want.lower() and not (group == "w" and NOT_AIR_W.match(bn[n])):
                 return n
-    pat = GROUPS[group]
+    pat = GROUPS["p" if group == "P" else group]
     desc = df.attrs.get("desc", {})
     for n in names:
         if group == "w" and NOT_AIR_W.match(bn[n]):
