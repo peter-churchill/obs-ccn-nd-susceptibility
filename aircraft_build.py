@@ -18,7 +18,8 @@ Method, per flight:
     Keep passes no more than --max-above-base above that base (Nd is best defined near base).
  4. Below-cloud aerosol: seconds with cloud_flag == 0 and cvi_flag == 0 (isokinetic inlet),
     below base - --below-margin, within +/- --max-dt and --max-dist km of the pass.
-    Need at least --min-aer s. The aerosol of a pass = median size distribution of those seconds.
+    Need at least --min-aer s. The aerosol of a pass = mean size distribution of those seconds (--aer-stat;
+    the median of sparse 1-Hz counts, e.g. wing UHSAS/PCASP, collapses to 0 or one count per bin).
  5. N(D > cutoff) on the same cutoff grid as the ground sites.
 
 With --met-dir (found automatically for every --format when the campaign has a merged met file), each pass
@@ -311,6 +312,9 @@ def main():
     ap.add_argument("--ncar-aerosol-var", default=None, help="NSF/NCAR files: force a variable, e.g. CUHSAS_RWOOU")
     ap.add_argument("--merge-dir", default=None,
                     help="ACTIVATE 1-s merge folder for position (default: <cloud-dir>/../merge)")
+    ap.add_argument("--aer-stat", choices=["mean", "median"], default="mean",
+                    help="how the below-cloud seconds of a pass are combined into its size distribution (mean: "
+                         "counting statistics; the bin-wise median of sparse 1-Hz counts is 0 or a single count)")
     ap.add_argument("--nd-stat", choices=["mean", "median"], default="mean",
                     help="how the 1-Hz in-cloud seconds of a pass are combined into its Nd (mean = in-cloud average as in the models; at ENA the hourly-mean NDROP matched the aircraft, the median was about 40 per cent low)")
     ap.add_argument("--met-dir", default=None,
@@ -382,7 +386,7 @@ def main():
         sel = tw & below & near
         if sel.sum() < a.min_aer:
             continue
-        med = np.nanmedian(aer.to_numpy()[sel], axis=0)
+        med = (np.nanmean if a.aer_stat == "mean" else np.nanmedian)(aer.to_numpy()[sel], axis=0)
         ccn = cumulative_above(med[None, :], dnm, cut_nm, None)[0]
         band = cumulative_above(med[None, :], dnm, np.array([dnm.min(), 20.0, 70.0, 100.0, 500.0]), None)[0]
         dts = np.abs((am.index[sel] - r.time).total_seconds())
