@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/bash -l
 # NSF/NCAR aircraft campaigns (EOL low-rate files): SOCRATES 2018, CSET 2015, VOCALS-REx 2008.
 # Builds cloud-pass Nd + below-cloud N(>D) files with aircraft_build.py --format ncar, then the quicklooks.
 #   SOCRATES: wing UHSAS (LWII) forced; the cabin UHSAS (CVIU) sits behind the CVI inlet
@@ -13,6 +13,9 @@
 #SBATCH -t 02:00:00
 #SBATCH -J ncar_air
 #SBATCH -o logs/ncar_aircraft_%j.log
+# login shell (-l above) sets up conda; activate before set -u (conda's scripts use unset variables)
+conda activate "${CONDA_ENV:-analysis}" || { echo "conda activate failed"; exit 1; }
+python -c "import numpy, xarray, netCDF4" || { echo "wrong python: $(which python)"; exit 1; }
 set -u
 mkdir -p results/aircraft logs
 
