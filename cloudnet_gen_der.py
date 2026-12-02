@@ -94,8 +94,10 @@ def plan(site, a):
         eb = [p for p in eb if any(ts(p["start"]) <= d <= ts(p["end"]) for d in days)]
     use = sorted(gen & cov)
     gb = sum(int(cat[d]["size"]) for d in use) / 1e9
+    lwc = {ts(f["measurementDate"]) for f in file_list(site, "lwc", "1990-01-01", "2035-01-01")}
     print(f"=== {site}: {kind} {src}; portal der {len(der)} days ({len(der & cov)} with PSD); categorize without der "
           f"{len(gen)}, with PSD {len(use)}" + (f" ({use[0].date()} to {use[-1].date()})" if use else "")
+          + f"; {len(set(use) & lwc)} of those with a portal lwc file (likely yield: no lwc usually means no LWP)"
           + f"; categorize download {gb:.1f} GB" + (f"; {len(eb)} EBAS files" if kind == "ebas" else ""), flush=True)
     return dict(kind=kind, src=src, rdir=rdir, stem=stem, name=name, cat=[cat[d] for d in use], days=use, ebas=eb,
                 derdays=sorted(der & cov))

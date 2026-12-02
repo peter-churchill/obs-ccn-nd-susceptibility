@@ -29,6 +29,12 @@ def one(job):
     tmp = tempfile.mkdtemp(prefix="der_")
     try:
         generate_der(_with_rain(cat, tmp), out)
+        import numpy as np
+        import xarray as xr
+        with xr.open_dataset(out) as d:                   # a file with no valid N is no use (e.g. no LWP or no liquid)
+            if not np.isfinite(d["N_scaled"].values).any():
+                os.remove(out)
+                return "empty", None
         return "made", None
     except Exception as e:
         if os.path.exists(out):
@@ -60,15 +66,16 @@ def main():
             jobs.append((c, out))
     print(f"{len(jobs) + have} categorize files; {have} der already present; generating {len(jobs)} with {a.jobs} workers",
           flush=True)
-    made, errs = 0, []
+    made, empty, errs = 0, 0, []
     with ProcessPoolExecutor(a.jobs) as ex:
         for i, (st, err) in enumerate(ex.map(one, jobs), 1):
             made += st == "made"
+            empty += st == "empty"
             if err:
                 errs.append(err)
             if i % 25 == 0 or i == len(jobs):
-                print(f"  {i}/{len(jobs)}: made {made}, failed {len(errs)}", flush=True)
-    print(f"Done: {made} made, {len(errs)} failed" + (f"; first failure: {errs[0]}" if errs else ""))
+                print(f"  {i}/{len(jobs)}: made {made}, empty {empty}, failed {len(errs)}", flush=True)
+    print(f"Done: {made} made, {empty} without any valid N (deleted), {len(errs)} failed" + (f"; first failure: {errs[0]}" if errs else ""))
 
 
 if __name__ == "__main__":
