@@ -6,8 +6,8 @@
 #SBATCH -p cpu
 #SBATCH -n 1
 #SBATCH -c 8
-#SBATCH --mem=32G
-#SBATCH -t 06:00:00
+#SBATCH --mem=8G
+#SBATCH -t 02:00:00
 #SBATCH -J cn_gen
 #SBATCH -o logs/cloudnet_gen_der_%j.log
 set -u

@@ -131,8 +131,12 @@ def read_ebas_psd(paths, cut_nm):
             if name is None:
                 print(f"skip {os.path.basename(p)}: no particle_number_size_distribution")
                 continue
-            a = ds[name].transpose("time", "D").values.astype(float)
-            d = ds["D"].values.astype(float)
+            dim = next(x for x in ds[name].dims if x != "time")   # "D" in most EBAS files, "Dx" in some older ones
+            if dim not in ds.variables or not 1 < float(ds[dim].min()) < float(ds[dim].max()) < 1e5:
+                print(f"skip {os.path.basename(p)}: size dimension {dim} has no diameter values in nm")
+                continue
+            a = ds[name].transpose("time", dim).values.astype(float)
+            d = ds[dim].values.astype(float)
             t = pd.DatetimeIndex(ds["time"].values).floor("h")
         good = np.isfinite(a).mean(axis=0) >= 0.5          # bins valid in >= half the hours
         a, d = a[:, good], d[good]
