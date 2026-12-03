@@ -33,7 +33,7 @@ import pandas as pd
 SOURCES = [
     (r"/ao2018_fog_clean_", "AO2018 fog (FSSP)", "Arctic", "Ship in situ", "slope only"),
     (r"/ao2018_cvi_residual_clean_", "AO2018 fog (residuals)", "Arctic", "Ship in situ", "slope only"),
-    (r"/ao2018_cloudnet_clean_", "AO2018 (Cloudnet)", "Arctic", "Cloudnet", "low"),
+    (r"/ao2018_cloudnet_clean_", "AO2018 (Cloudnet)", "Arctic", "Cloudnet", "low"),   # Nd/N100 ~17
     (r"/activate_winter_quicklook", "ACTIVATE winter", "Marine CAO", "Aircraft", "robust"),
     (r"/activate_summer_quicklook", "ACTIVATE summer", "Marine", "Aircraft", "robust"),
     (r"/ace-ena_aircraft_quicklook", "ACE-ENA", "Marine", "Aircraft", "robust"),
@@ -48,8 +48,8 @@ SOURCES = [
     (r"/hi-scale_aircraft_mergedaerosolsd_quicklook", "HI-SCALE", "Continental", "Aircraft", "robust"),
     (r"/cacti_aircraft_mergedaerosolsd_quicklook", "CACTI", "Continental", "Aircraft", "robust"),
     (r"/goamazon_aircraft_pcasp_quicklook", "GoAmazon", "Continental", "Aircraft", "moderate"),
-    (r"/ena_cloudnet_smps_quicklook", "ENA (Cloudnet, SMPS)", "Marine", "Cloudnet", "low"),       # one half-year (2026)
-    (r"/sgp_cloudnet_quicklook", "SGP (Cloudnet)", "Continental", "Cloudnet", "moderate"),
+    (r"/ena_cloudnet_smps_quicklook", "ENA (Cloudnet, SMPS)", "Marine", "Cloudnet", "parked"),    # excluded: 2026 Nd/N100 swings 0.3-4.9 month to month at the same aerosol, no NDROP after Jul 2025 to check; ENA via NDROP
+    (r"/sgp_cloudnet_quicklook", "SGP (Cloudnet)", "Continental", "Cloudnet", "low"),           # Nd > N_total in 19-55% of hours every year (cloudnet_year_check.py)
     (r"/ena_2014_2023_uhsas_relerr_quicklook", "ENA (UHSAS)", "Marine", "Ground NDROP", "parked"),
     (r"/ena_2022_2026_smps_relerr_quicklook", "ENA (SMPS 2022-26)", "Marine", "Ground NDROP", "moderate"),
     (r"/sgp_2016_2025_smps_relerr_quicklook", "SGP", "Continental", "Ground NDROP", "moderate"),
@@ -62,21 +62,21 @@ SOURCES = [
     (r"/zeppelin_insitu", "Zeppelin", "Arctic", "Ground in situ", "robust"),   # Virtanen et al. 2025 file (synthesis entry)
     (r"/zeppelin_gcvi_residual_quicklook", "Zeppelin (GCVI residual)", "Arctic", "Ground in situ", "parked"),  # own build, Nd processing check
     (r"/zeppelin_gcvi_fm120_quicklook", "Zeppelin (FM-120)", "Arctic", "Ground in situ", "parked"),  # FM-120 misses droplets < 3.5 um
-    (r"/hyytiala_cloudnet", "Hyytiala", "Boreal", "Cloudnet", "moderate"),
+    (r"/hyytiala_cloudnet_no2022_quicklook", "Hyytiala", "Boreal", "Cloudnet", "moderate"),   # 2022 dropped (Nd/N100 2.4 vs 0.7-0.8); generated 2014 der not used (Nd 2-4x high at the same N100)
     (r"/kenttarova_cloudnet", "Kenttarova", "Boreal", "Cloudnet", "moderate"),
-    (r"/norunda_cloudnet", "Norunda", "Boreal", "Cloudnet", "moderate"),
+    (r"/norunda_cloudnet_no2024_quicklook", "Norunda", "Boreal", "Cloudnet", "moderate"),     # 2024 dropped (Nd/N100 8.1 vs 0.2-0.6, Nd > N_total in 69% of hours)
     (r"/mace-head_cloudnet_2008_2012_quicklook", "Mace Head", "Marine", "Cloudnet", "moderate"),   # der generated from categorize, 2008-12; the 2020-21 portal der has Nd ~4.7x too high for the same aerosol (same with our CloudnetPy: input data), excluded
-    (r"/maido_cloudnet", "Maido", "Marine", "Cloudnet", "low"),
-    (r"/ny-alesund_cloudnet", "Ny-Alesund", "Arctic", "Cloudnet", "low"),
+    (r"/maido_cloudnet", "Maido", "Marine", "Cloudnet", "low"),                    # mountain site; Nd > N_total in ~56% of hours
+    (r"/ny-alesund_cloudnet", "Ny-Alesund", "Arctic", "Cloudnet", "low"),          # Nd > N_total in 33-39% of hours
     (r"/oliktok_cloudnet", "Oliktok", "Arctic", "Cloudnet", "low"),
-    (r"/mosaic_cloudnet_smps", "MOSAiC (Cloudnet, SMPS)", "Arctic", "Cloudnet", "low"),
-    (r"/andoya_cloudnet", "Andoya (Cloudnet)", "Arctic", "Cloudnet", "low"),
+    (r"/mosaic_cloudnet_smps", "MOSAiC (Cloudnet, SMPS)", "Arctic", "Cloudnet", "low"),   # Nd > N_total in 22% of hours
+    (r"/andoya_cloudnet_quicklook", "Andoya (Cloudnet)", "Arctic", "Cloudnet", "low"),   # Nd > N_total in 95% of hours; generated 2020 der not used
     (r"/bankhead_cloudnet_smps_quicklook", "Bankhead", "Continental", "Cloudnet", "low"),           # 98 h
     (r"/lasic_cloudnet_smps_quicklook", "LASIC (Cloudnet, SMPS)", "Marine", "Cloudnet", "low"),   # 8 h with cloud_frac >= 0.5
     (r"/cabauw_cloudnet", "Cabauw", "Continental", "Cloudnet", "moderate"),
     (r"/granada_cloudnet", "Granada", "Continental", "Cloudnet", "moderate"),
     (r"/palaiseau_cloudnet", "Palaiseau", "Continental", "Cloudnet", "low"),
-    (r"/schneefernerhaus_cloudnet", "Schneefernerhaus", "Continental", "Cloudnet", "low"),
+    (r"/schneefernerhaus_cloudnet", "Schneefernerhaus", "Continental", "Cloudnet", "low"),   # mountain site; Nd/N100 2-15, few hours
     (r"/bucharest_cloudnet", "Bucharest", "Continental", "Cloudnet", "moderate"),
     (r"/melpitz_cloudnet", "Melpitz", "Continental", "Cloudnet", "moderate"),
     (r"/leipzig_cloudnet_quicklook", "Leipzig", "Continental", "Cloudnet", "moderate"),     # TROPOS urban-background TDMPS (EBAS DE0055B), 695 h
