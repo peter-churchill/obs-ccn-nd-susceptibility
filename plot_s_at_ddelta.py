@@ -13,10 +13,10 @@ The tables are the ones on disk: re-run the quicklook with the synthesis setting
 Quality (alpha) and the instrument used per source follow the synthesis (SOURCES below).
 Writes figures/synthesis/s_at_ddelta.png and results/s_at_ddelta.csv.
 
-If results/source_ntot.csv exists (python source_ntot.py), markers are sized by the median total aerosol number of each
-source (area ~ log10 N_total; hollow where the size distribution starts at >= 50 nm, so N_total is not a true total), and
-figures/synthesis/s_ddelta_vs_ntot.png shows S(100 nm) and D_Delta against N_total (Spearman rho over robust + moderate
-sources with a true total).
+If results/source_ntot.csv exists (python source_ntot.py), a separate figure, figures/synthesis/s_ddelta_vs_ntot.png,
+shows S(100 nm) and D_Delta against the median total aerosol number of each source (hollow where the size distribution
+starts at >= 50 nm, so N_total is not a true total; Spearman rho over robust + moderate sources with a true total).
+The S-vs-D_Delta figure uses one marker size for all sources.
 """
 import argparse
 import glob
@@ -208,9 +208,8 @@ def main():
         xe = [[max(x.D_Delta - x.D_lo, 0)], [max(x.D_hi - x.D_Delta, 0)]] if np.isfinite(x.D_lo) else None
         ye = [[max(x.S_at_D - x.S_lo, 0)], [max(x.S_hi - x.S_at_D, 0)]] if np.isfinite(x.S_lo) else None
         al = QA.get(x.quality, 0.55)
-        hollow = np.isfinite(x.N_total_Dmin) and x.N_total_Dmin >= HOLLOW_DMIN
-        ax.errorbar(x.D_Delta, x.S_at_D, xerr=xe, yerr=ye, fmt=MK[x.method], color=REG_COL[x.regime], ms=msz(x.N_total),
-                    mfc="white" if hollow else REG_COL[x.regime], mec="k", mew=0.6, alpha=al, elinewidth=1, capsize=2)
+        ax.errorbar(x.D_Delta, x.S_at_D, xerr=xe, yerr=ye, fmt=MK[x.method], color=REG_COL[x.regime], ms=8,
+                    mec="k", mew=0.6, alpha=al, elinewidth=1, capsize=2)
         ax.annotate(x.label, (x.D_Delta, x.S_at_D), xytext=LABEL_OFF.get(x.label, (5, 4)), textcoords="offset points",
                     fontsize=7.5, alpha=max(al, 0.6), ha="right" if LABEL_OFF.get(x.label, (5, 4))[0] < 0 else "left")
     ax.axhline(0, color="0.6", lw=0.8); ax.axhline(1, color="0.6", lw=0.8, ls=":")
@@ -222,10 +221,6 @@ def main():
     ax.grid(alpha=0.3)
     h = ([Line2D([], [], ls="", marker="o", color=c, mec="k", ms=8, label=k) for k, c in REG_COL.items()]
          + [Line2D([], [], ls="", marker=m, color="0.7", mec="k", ms=8, label=k) for k, m in MK.items()])
-    if have_nt:
-        h += [Line2D([], [], ls="", marker="o", color="0.6", mec="k", ms=msz(n), label=f"N$_{{tot}}$ {n} cm$^{{-3}}$")
-              for n in (30, 300, 3000)]
-        h += [Line2D([], [], ls="", marker="o", mfc="white", mec="k", ms=8, label="hollow: N only above 60-95 nm")]
     ax.legend(handles=h, fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.1), ncol=5, frameon=False)
     fig.tight_layout()
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
