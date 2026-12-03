@@ -65,7 +65,7 @@ SOURCES = [
     (r"/hyytiala_cloudnet", "Hyytiala", "Boreal", "Cloudnet", "moderate"),
     (r"/kenttarova_cloudnet", "Kenttarova", "Boreal", "Cloudnet", "moderate"),
     (r"/norunda_cloudnet", "Norunda", "Boreal", "Cloudnet", "moderate"),
-    (r"/mace-head_cloudnet", "Mace Head", "Marine", "Cloudnet", "moderate"),
+    (r"/mace-head_cloudnet_2008_2012_quicklook", "Mace Head", "Marine", "Cloudnet", "moderate"),   # der generated from categorize, 2008-12; the 2020-21 portal der has Nd ~4.7x too high for the same aerosol (same with our CloudnetPy: input data), excluded
     (r"/maido_cloudnet", "Maido", "Marine", "Cloudnet", "low"),
     (r"/ny-alesund_cloudnet", "Ny-Alesund", "Arctic", "Cloudnet", "low"),
     (r"/oliktok_cloudnet", "Oliktok", "Arctic", "Cloudnet", "low"),
@@ -81,7 +81,8 @@ SOURCES = [
     (r"/melpitz_cloudnet", "Melpitz", "Continental", "Cloudnet", "moderate"),
     (r"/leipzig_cloudnet_quicklook", "Leipzig", "Continental", "Cloudnet", "moderate"),     # TROPOS urban-background TDMPS (EBAS DE0055B), 695 h
 ]
-SKIP = [r"pilot_", r"_median", r"_orig", r"_sza\d", r"/ena_2023_", r"pnsd_"]
+SKIP = [r"pilot_", r"_median", r"_orig", r"_sza\d", r"/ena_2023_", r"pnsd_",
+        r"_gen_quicklook"]   # builds with generated der (cloudnet_gen_der.py) are used only once SOURCES names them
 REG_COL = {"Marine": "#1f77b4", "Marine CAO": "#17becf", "Boreal": "#2ca02c", "Arctic": "#9467bd", "Continental": "#d62728"}
 MK = {"Ground NDROP": "o", "Ground in situ": "s", "Cloudnet": "^", "Aircraft": "D", "Ship in situ": "P"}
 LABEL_OFF = {"Puijo": (-6, 6), "GoAmazon": (6, 6), "LASIC (SMPS)": (-6, -12), "Zeppelin": (6, 4), "Melpitz": (-6, -12),
