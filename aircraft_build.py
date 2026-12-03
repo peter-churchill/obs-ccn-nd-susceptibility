@@ -425,9 +425,9 @@ def main():
 
     ds = xr.Dataset(
         {"CDNC": ("time", d["Nd"].to_numpy(), {"units": "cm-3", "long_name": f"{a.nd_stat} in-cloud droplet number, {a.nd_dmin:g}-{a.nd_dmax:g} um, per cloud pass"}),
-         "CCN": (("time", "radius"), ccn, {"units": "cm-3", "long_name": "N(D > 2*radius), median below-cloud size distribution"}),
+         "CCN": (("time", "radius"), ccn, {"units": "cm-3", "long_name": f"N(D > 2*radius), {a.aer_stat} below-cloud size distribution"}),
          "cloud_frac": ("time", np.ones(len(d)), {"units": "1", "long_name": "every row is an in-cloud pass"}),
-         "dNdlogDp": (("time", "aerosol_diameter"), pnsd, {"units": "cm-3", "long_name": "median below-cloud dN/dlogDp"}),
+         "dNdlogDp": (("time", "aerosol_diameter"), pnsd, {"units": "cm-3", "long_name": f"{a.aer_stat} below-cloud dN/dlogDp"}),
          **{k: ("time", d[k].to_numpy(dtype=float)) for k in
             ["LWC", "alt", "lat", "lon", "cloud_base", "above_base", "duration_s", "n_s", "Nd_iqr_ratio",
              "n_aer_s", "aer_alt", "aer_dt_s", "aer_dist_km", "N_tot", "N_aitken_20_100", "N70_500"]},
