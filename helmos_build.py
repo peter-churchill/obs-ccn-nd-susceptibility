@@ -3,6 +3,8 @@
 
     python helmos_build.py                      # build + quicklook
     python helmos_build.py --min-nd 20          # ignore hours with PVM Nd below 20 cm-3
+    python helmos_build.py --precloud-hours 3   # aerosol from the last cloud-free hour within 3 h before (recommended:
+                                                # in cloud the station SMPS samples interstitial air, S ~ 0)
 
 Inputs (fetch_insitu_extras.py, Foskinis et al. 2024 dataset, EnviDat doi:10.16904/envidat.537, CC BY-SA):
   figure_2.xlsx          hourly Nd_cm3_PVM100 (+ error), Re_um, Ntot_HAC_amb (SMPS total), PBLH_logical_part_a
@@ -41,8 +43,14 @@ def docx_text(path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--min-nd", type=float, default=10.0, help="PVM Nd below this (cm-3) is treated as no cloud")
-    ap.add_argument("--out", default="results/helmos/helmos_insitu.nc")
+    ap.add_argument("--precloud-hours", type=float, default=0,
+                    help="use the SMPS of the last cloud-free hour within this many hours before each in-cloud hour "
+                         "(the station SMPS samples interstitial air in cloud); 0 = same-hour SMPS")
+    ap.add_argument("--max-rh", type=float, default=95.0, help="cloud-free hour: no PVM Nd and RH below this (%%)")
+    ap.add_argument("--out", default=None, help="default results/helmos/helmos_insitu[_precloudNh].nc")
     a = ap.parse_args()
+    if a.out is None:
+        a.out = "results/helmos/helmos_insitu" + (f"_precloud{a.precloud_hours:g}h" if a.precloud_hours > 0 else "") + ".nc"
 
     if os.path.exists(D + "data_description.docx"):
         print("== data_description.docx")
@@ -75,12 +83,32 @@ def main():
     nd = f2["Nd_cm3_PVM100"].to_numpy(float)
     keep_nd = np.isfinite(nd) & (nd >= a.min_nd)
     t_nd = f2.index[keep_nd]
-    hours = t_nd.intersection(f5.index[np.isfinite(dndlog).all(axis=1)])
-    print(f"PVM Nd >= {a.min_nd:g}: {keep_nd.sum()} hours; with SMPS: {len(hours)} hours on {hours.normalize().nunique()} days "
+    psd_ok = f5.index[np.isfinite(dndlog).all(axis=1)]
+    P = pd.DataFrame(dndlog, index=f5.index)
+    if a.precloud_hours > 0:
+        nd_all = f2["Nd_cm3_PVM100"].reindex(f5.index)
+        rh_all = f2["RH_Avg"].reindex(f5.index)
+        clear = psd_ok[~(nd_all.loc[psd_ok] >= a.min_nd).to_numpy() & (rh_all.loc[psd_ok] < a.max_rh).to_numpy()]
+        src, hrs = [], []
+        for t in t_nd:
+            c = clear[(clear < t) & (clear >= t - pd.Timedelta(hours=a.precloud_hours))]
+            if len(c):
+                hrs.append(t); src.append(c.max())
+        hours, src = pd.DatetimeIndex(hrs), pd.DatetimeIndex(src)
+        lag = (hours - src) / pd.Timedelta(hours=1)
+        print(f"cloud-free SMPS hours (no PVM Nd, RH < {a.max_rh:g}%): {len(clear)}; in-cloud hours with one within "
+              f"{a.precloud_hours:g} h before: {len(hours)} of {len(t_nd)} (median lag {np.median(lag) if len(lag) else np.nan:.0f} h)")
+        if len(hours) < 10:
+            sys.exit("Too few paired hours.")
+        X = P.loc[src].to_numpy()
+    else:
+        hours = t_nd.intersection(psd_ok)
+        lag = np.zeros(len(hours))
+        if len(hours) < 10:
+            sys.exit("Too few paired hours.")
+        X = P.loc[hours].to_numpy()
+    print(f"PVM Nd >= {a.min_nd:g}: {keep_nd.sum()} hours; paired: {len(hours)} hours on {hours.normalize().nunique()} days "
           f"({hours.min()} to {hours.max()})")
-    if len(hours) < 10:
-        sys.exit("Too few paired hours.")
-    X = pd.DataFrame(dndlog, index=f5.index).loc[hours].to_numpy()
     cut = 2.0 * ae.RADII_NM
     ccn = np.full((len(hours), len(cut)), np.nan)
     inr = (cut >= dp[0]) & (cut <= dp[-1])
@@ -94,8 +122,9 @@ def main():
     ds = xr.Dataset(
         {"CDNC": ("time", y, {"units": "cm-3", "long_name": "hourly PVM-100 cloud droplet number (HAC2, in cloud)"}),
          "CDNC_err": ("time", f2["error_Nd_cm3_PVM100"].loc[hours].to_numpy(float), {"units": "cm-3"}),
-         "CCN": (("time", "radius"), ccn, {"units": "cm-3", "long_name": "N(D > 2*radius) from the HAC2 SMPS"}),
+         "CCN": (("time", "radius"), ccn, {"units": "cm-3", "long_name": "N(D > 2*radius) from the HAC2 SMPS" + (" (last cloud-free hour before)" if a.precloud_hours > 0 else "")}),
          "N_tot": ("time", n_tot, {"units": "cm-3"}),
+         "psd_lag_h": ("time", np.asarray(lag, float), {"units": "h", "long_name": "age of the SMPS hour used (0 = same hour)"}),
          "cloud_frac": ("time", np.ones(len(hours)), {"units": "1", "long_name": "1: station in cloud (PVM Nd present)"}),
          "Re_um": ("time", f2["Re_um"].loc[hours].to_numpy(float), {"units": "um"}),
          "ftl_pbl_flag": ("time", f2["PBLH_logical_part_a"].loc[hours].to_numpy(float),
