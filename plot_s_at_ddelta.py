@@ -47,7 +47,7 @@ SOURCES = [
     (r"/acme-v_aircraft_pcasp_quicklook", "ACME-V", "Arctic", "Aircraft", "moderate"),
     (r"/hi-scale_aircraft_mergedaerosolsd_quicklook", "HI-SCALE", "Continental", "Aircraft", "robust"),
     (r"/cacti_aircraft_mergedaerosolsd_quicklook", "CACTI", "Continental", "Aircraft", "robust"),
-    (r"/goamazon_aircraft_pcasp_quicklook", "GoAmazon", "Continental", "Aircraft", "moderate"),
+    (r"/goamazon_aircraft_fims_quicklook", "GoAmazon", "Continental", "Aircraft", "moderate"),   # FIMS 16-400 nm (PCASP starts at 95 nm: S(100) at its edge; UHSAS reads 0.25x the other probes)
     (r"/ena_cloudnet_smps_quicklook", "ENA (Cloudnet, SMPS)", "Marine", "Cloudnet", "parked"),    # excluded: 2026 Nd/N100 swings 0.3-4.9 month to month at the same aerosol, no NDROP after Jul 2025 to check; ENA via NDROP
     (r"/sgp_cloudnet_quicklook", "SGP (Cloudnet)", "Continental", "Cloudnet", "low"),           # Nd > N_total in 19-55% of hours every year (cloudnet_year_check.py)
     (r"/ena_2014_2023_uhsas_relerr_quicklook", "ENA (UHSAS)", "Marine", "Ground NDROP", "parked"),
