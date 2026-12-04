@@ -1,8 +1,9 @@
 #!/usr/bin/env python
 """Time series of a Cloudnet + EBAS site with its gaps and questionable periods (default Norunda).
 
-    python -u site_timeseries_qc.py                                   # Norunda, 2024 marked as left out
-    python -u site_timeseries_qc.py --build results/hyytiala/hyytiala_cloudnet_gen.nc --drop-years 2014 2022 --name hyytiala
+    python -u site_timeseries_qc.py                                   # Norunda, Jan 2024 - Jun 2025 marked as left out
+    python -u site_timeseries_qc.py --build results/hyytiala/hyytiala_cloudnet_gen.nc --name hyytiala \
+        --drop-years 2014 2022 --drop-range none none
 
 From the raw inputs as well as the build, so that what is missing is visible and not only what was paired:
   * Cloudnet der: every file in the build's der_dir (attribute), read with cloudnet_build.read_der (same profile screen
@@ -16,7 +17,7 @@ Panels (one time axis):
   (c) aerosol, daily median of every hour: N(>100 nm) and N_total;
   (d) Nd / N(>100 nm) per month, median and 25-75 %;
   (e) share of synthesis hours per month with Nd > N_total (droplets cannot outnumber particles).
-Years given with --drop-years are shaded as left out. Months with fewer than --min-hours synthesis hours are drawn
+Years given with --drop-years and the --drop-range period are shaded as left out. Months with fewer than --min-hours synthesis hours are drawn
 open in (d) and hatched in (e).
 Writes figures/sites/<name>_timeseries_qc.png and results/<name>/<name>_monthly_qc.csv, and prints the monthly table.
 """
@@ -114,9 +115,12 @@ def plot(days, nd, aer, h, m, a, out):
                             gridspec_kw={"height_ratios": [0.8, 1.3, 1, 1, 0.9]})
     t0 = min(days.min(), m.index.min()) - pd.Timedelta(days=15)
     t1 = max(days.max(), aer.index.max(), m.index.max()) + pd.Timedelta(days=45)
+    spans = [(pd.Timestamp(f"{y}-01-01"), pd.Timestamp(f"{y + 1}-01-01")) for y in a.drop_years]
+    if a.drop_range and a.drop_range[0] != "none":
+        spans.append((pd.Timestamp(a.drop_range[0]), pd.Timestamp(a.drop_range[1]) + pd.Timedelta(days=1)))
     for ax in axs:
-        for y in a.drop_years:
-            ax.axvspan(pd.Timestamp(f"{y}-01-01"), pd.Timestamp(f"{y + 1}-01-01"), color=DROP, alpha=0.10, lw=0)
+        for s0, s1 in spans:
+            ax.axvspan(s0, s1, color=DROP, alpha=0.10, lw=0)
     # (a) availability per day
     ax = axs[0]
     rows = [("der file", days, ND_C),
@@ -177,8 +181,8 @@ def plot(days, nd, aer, h, m, a, out):
     ax.set_xlim(t0, t1)
     for k, ax in enumerate(axs):
         ax.text(-0.01, 1.02, "abcde"[k], transform=ax.transAxes, fontweight="bold", fontsize=10, ha="right", va="bottom")
-    if a.drop_years:
-        axs[1].text(pd.Timestamp(f"{a.drop_years[0]}-07-01"), 1.0, "left out", transform=axs[1].get_xaxis_transform(),
+    for s0, s1 in spans:
+        axs[1].text(s0 + (s1 - s0) / 2, 1.0, "left out", transform=axs[1].get_xaxis_transform(),
                     ha="center", va="bottom", fontsize=7, color=DROP)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     fig.savefig(out, bbox_inches="tight")
@@ -191,7 +195,9 @@ def main():
     ap.add_argument("--label", default=None)
     ap.add_argument("--der-dir", default=None, help="default: the build's der_dir attribute")
     ap.add_argument("--psd", nargs="+", default=None, help="default: the build's psd_files, found under data/ebas/")
-    ap.add_argument("--drop-years", type=int, nargs="*", default=[2024])
+    ap.add_argument("--drop-years", type=int, nargs="*", default=[])
+    ap.add_argument("--drop-range", nargs=2, default=["2024-01-01", "2025-06-30"], metavar=("START", "END"),
+                    help="period shaded as left out (default the Norunda fault period); 'none none' for none")
     ap.add_argument("--min-hours", type=int, default=10)
     ap.add_argument("--flag-pct", type=float, default=20.0, help="%% of hours with Nd > N_tot that marks a month")
     ap.add_argument("--refresh", action="store_true", help="re-read the der files instead of the cache")

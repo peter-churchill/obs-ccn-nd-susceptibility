@@ -28,8 +28,9 @@ SITES = [
          why="2020-21 (Cloudnet website der) left out; 2008-12 der generated from categorize"),
     dict(label="Hyytiälä", file="results/hyytiala/hyytiala_cloudnet_gen.nc", drop=[2014, 2022],
          why="2014 (der generated from categorize) and 2022 left out"),
-    dict(label="Norunda", file="results/norunda/norunda_cloudnet.nc", drop=[2024],
-         why="2024 left out"),
+    dict(label="Norunda", file="results/norunda/norunda_cloudnet.nc", drop=[],
+         drop_range=("2024-01-01", "2025-06-30"),
+         why="May 2024 - Jun 2025 left out (between the two radar gaps; site_timeseries_qc.py)"),
 ]
 KEPT, DROP = "#3B6FB6", "#E07B00"           # blue / orange: safe for colour-vision deficiency
 
@@ -47,7 +48,23 @@ def load(path, dcut=100):
     y = ds.CDNC.values
     ntot = ds.N_tot.values if "N_tot" in ds else np.full(len(t), np.nan)
     ok = m & np.isfinite(y) & (y > 0) & np.isfinite(n100) & (n100 > 0)
-    return pd.DataFrame({"year": t.year[ok], "Nd": y[ok], "N100": n100[ok], "Ntot": ntot[ok]})
+    return pd.DataFrame({"time": t[ok], "year": t.year[ok], "Nd": y[ok], "N100": n100[ok], "Ntot": ntot[ok]})
+
+
+def periods(df, s):
+    """Label each hour by year; hours in the site's drop_range get their own label when the year also has kept hours
+    (e.g. Norunda "2025 Jan-Jun" left out, "2025" kept). Returns labels in time order and the dropped flag."""
+    dropped = df.year.isin(s["drop"]).to_numpy().copy()
+    if s.get("drop_range"):
+        t0, t1 = (pd.Timestamp(x) for x in s["drop_range"])
+        dropped |= ((df.time >= t0) & (df.time < t1 + pd.Timedelta(days=1))).to_numpy()
+    lab = df.year.astype(str).to_numpy(dtype=object)
+    for y in np.unique(df.year):
+        iy = (df.year == y).to_numpy()
+        if dropped[iy].any() and not dropped[iy].all():
+            sub = df.time[iy & dropped]
+            lab[iy & dropped] = f"{y} {sub.min():%b}-{sub.max():%b}"
+    return lab, dropped
 
 
 def binned(x, y, nbins=8):
@@ -85,14 +102,16 @@ def main():
     logfmt = FuncFormatter(lambda v, _: f"{v:g}")
     for r, s in enumerate(sites):
         df = load(s["file"], a.dcut)
-        df["dropped"] = df.year.isin(s["drop"])
-        g = df.groupby("year")
+        df["period"], df["dropped"] = periods(df, s)
+        order = list(dict.fromkeys(df.sort_values("time").period))
+        g = df.groupby("period", sort=False)
         per = pd.DataFrame({"hours": g.size(), "ratio_med": g.apply(lambda x: np.median(x.Nd / x.N100)),
                             "ratio_q25": g.apply(lambda x: np.percentile(x.Nd / x.N100, 25)),
                             "ratio_q75": g.apply(lambda x: np.percentile(x.Nd / x.N100, 75)),
                             "nd_over_ntot": g.apply(lambda x: np.mean(x.Nd[np.isfinite(x.Ntot)] > x.Ntot[np.isfinite(x.Ntot)])
                                                     if np.isfinite(x.Ntot).any() else np.nan)})
-        per["dropped"] = per.index.isin(s["drop"])
+        per = per.reindex(order)
+        per["dropped"] = df.groupby("period").dropped.any().reindex(order).to_numpy()
         for yr, p in per.iterrows():
             rows.append(dict(site=s["label"], year=yr, **p.to_dict()))
         few += [f"{s['label']} {yr} ({int(p.hours)} h)" for yr, p in per.iterrows() if p.hours < a.min_hours]
@@ -117,7 +136,7 @@ def main():
         # (b) Nd vs N100, kept vs dropped
         ax = axs[r, 1]
         bins = []
-        for dropped, col, lab in ((False, KEPT, "kept years"), (True, DROP, "left out")):
+        for dropped, col, lab in ((False, KEPT, "kept"), (True, DROP, "left out")):
             sub = df[df.dropped == dropped]
             b = binned(sub.N100.to_numpy(), sub.Nd.to_numpy())
             if b is None:

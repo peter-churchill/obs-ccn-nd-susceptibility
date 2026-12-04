@@ -1,6 +1,6 @@
 #!/bin/bash
 # Site time series with gaps and questionable periods (site_timeseries_qc.py). Default Norunda; other sites:
-#   sbatch --export=ALL,QC_ARGS="--build results/hyytiala/hyytiala_cloudnet_gen.nc --name hyytiala --drop-years 2014 2022" site_timeseries_qc.sbatch
+#   sbatch --export=ALL,QC_ARGS="--build results/hyytiala/hyytiala_cloudnet_gen.nc --name hyytiala --drop-years 2014 2022 --drop-range none none" site_timeseries_qc.sbatch
 #SBATCH -A naiss2026-1-3-cpu
 #SBATCH -p cpu
 #SBATCH -n 1

@@ -64,7 +64,7 @@ SOURCES = [
     (r"/zeppelin_gcvi_fm120_quicklook", "Zeppelin (FM-120)", "Arctic", "Ground in situ", "parked"),  # FM-120 misses droplets < 3.5 um
     (r"/hyytiala_cloudnet_no2022_quicklook", "Hyytiala", "Boreal", "Cloudnet", "moderate"),   # 2022 dropped (Nd/N100 2.4 vs 0.7-0.8); generated 2014 der not used (Nd 2-4x high at the same N100)
     (r"/kenttarova_cloudnet", "Kenttarova", "Boreal", "Cloudnet", "moderate"),
-    (r"/norunda_cloudnet_no2024_quicklook", "Norunda", "Boreal", "Cloudnet", "moderate"),     # 2024 dropped (Nd/N100 8.1 vs 0.2-0.6, Nd > N_total in 69% of hours)
+    (r"/norunda_cloudnet_nofault_quicklook", "Norunda", "Boreal", "Cloudnet", "moderate"),    # May 2024-Jun 2025 dropped: between the two radar gaps Nd/N100 1.6-18 vs 0.2-0.6, Nd > N_total in 20-100% of hours/month (site_timeseries_qc.py)
     (r"/mace-head_cloudnet_2008_2012_quicklook", "Mace Head", "Marine", "Cloudnet", "moderate"),   # der generated from categorize, 2008-12; the 2020-21 portal der has Nd ~4.7x too high for the same aerosol (same with our CloudnetPy: input data), excluded
     (r"/maido_cloudnet", "Maido", "Marine", "Cloudnet", "low"),                    # mountain site; Nd > N_total in ~56% of hours
     (r"/ny-alesund_cloudnet", "Ny-Alesund", "Arctic", "Cloudnet", "low"),          # Nd > N_total in 33-39% of hours

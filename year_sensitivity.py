@@ -34,10 +34,14 @@ QL = ["--min-cloud-frac", "0.5", "--max-cloud-base", "2000", "--max-cloud-top", 
 NUM = r"(-?[\d.]+|nan)"
 
 
-def quicklook(ds, years_out, tmpdir, n_boot):
-    """Run the quicklook on ds without years_out; return hours, days, S, S CI, D_Delta, D_Delta CI."""
-    yr = pd.DatetimeIndex(ds.time.values).year
-    keep = ~yr.isin(list(years_out))
+def quicklook(ds, years_out, tmpdir, n_boot, drop_range=None):
+    """Run the quicklook on ds without years_out (years, and "period" for the site's drop_range); return hours, days,
+    S, S CI, D_Delta, D_Delta CI."""
+    t = pd.DatetimeIndex(ds.time.values)
+    keep = ~t.year.isin([y for y in years_out if y != "period"])
+    if "period" in years_out and drop_range:
+        t0, t1 = (pd.Timestamp(x) for x in drop_range)
+        keep &= ~((t >= t0) & (t < t1 + pd.Timedelta(days=1)))
     path = os.path.join(tmpdir, "subset.nc")
     ds.isel(time=keep.nonzero()[0]).to_netcdf(path)
     out = subprocess.run([sys.executable, "-u", "arm_ena_nd_pnsd.py", "quicklook", path, *QL, "--n-boot", str(n_boot)],
@@ -61,10 +65,11 @@ def quicklook(ds, years_out, tmpdir, n_boot):
 
 def selections(years, drop):
     """(label, years left out, kind) in plotting order."""
-    drop = [y for y in drop if y in years]
-    sel = [("all years", (), "all"), ("synthesis: −" + ", ".join(map(str, drop)), tuple(drop), "choice")]
+    drop = [y for y in drop if y in years or y == "period"]
+    nm = lambda y: "fault period" if y == "period" else str(y)
+    sel = [("all years", (), "all"), ("synthesis: −" + ", ".join(map(nm, drop)), tuple(drop), "choice")]
     for y in drop:
-        sel.append((f"synthesis, {y} put back", tuple(d for d in drop if d != y), "putback"))
+        sel.append((f"synthesis, {nm(y)} put back", tuple(d for d in drop if d != y), "putback"))
     for y in years:
         if y not in drop:
             sel.append((f"synthesis, also −{y}", tuple(drop) + (y,), "extra"))
@@ -96,8 +101,12 @@ def main():
             years = sorted(set(pd.DatetimeIndex(ds.time.values).year))
             print(f"\n{s['label']} ({s['file']}), years {years}")
             print(f"  {'selection':32s} hours  days  S(100 nm) [95% CI]      D_Delta, nm [95% CI]")
-            for label, out, kind in selections(years, s["drop"]):
-                r = quicklook(ds, out, tmp, a.n_boot)
+            rng = s.get("drop_range")
+            drop = list(s["drop"]) + (["period"] if rng else [])
+            if rng:
+                print(f"  'period' = {rng[0]} to {rng[1]}")
+            for label, out, kind in selections(years, drop):
+                r = quicklook(ds, out, tmp, a.n_boot, rng)
                 rows.append(dict(site=s["label"], selection=label, kind=kind, years_out=",".join(map(str, out)), **r))
                 print(f"  {label:32s} {r['hours']:5.0f} {r['days']:5.0f}  {r['S']:5.2f} [{r['S_lo']:.2f}, {r['S_hi']:.2f}]"
                       f"     {r['DD']:5.0f} [{r['DD_lo']:.0f}, {r['DD_hi']:.0f}]", flush=True)
