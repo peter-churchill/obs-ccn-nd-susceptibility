@@ -17,7 +17,7 @@ Per site:
 A constant factor between the retrievals does not change S within one retrieval, but in a combined series it does
 if the two cover different aerosol (different years or seasons), and it moves D_Delta. If "combined calibrated"
 agrees with NDROP alone within the intervals and has many more hours, combining is worth it.
-Writes results/nd_combine.csv, results/<site>/<site>_ndrop_cloudnet_combined.nc (calibrated, same layout as the
+Writes results/nd_combine.csv, results/<site>/<pair name>_ndrop_cloudnet_combined.nc (calibrated, same layout as the
 other builds, so it can go into the synthesis) and figures/synthesis/nd_combine.png.
 """
 import argparse
@@ -146,7 +146,7 @@ def main():
                       f"[{r['S_lo']:.2f}, {r['S_hi']:.2f}]   D_Delta {r['DD']:.0f} [{r['DD_lo']:.0f}, {r['DD_hi']:.0f}] nm",
                       flush=True)
             if "combined, calibrated" in runs:
-                slug = os.path.basename(f_nd).split("_")[0]
+                slug = "_".join("".join(ch if ch.isalnum() else " " for ch in name.lower()).split())
                 out = os.path.join(os.path.dirname(f_nd), f"{slug}_ndrop_cloudnet_combined.nc")
                 ds = runs["combined, calibrated"]
                 ds.attrs.update(site=name, ndrop_build=f_nd, cloudnet_build=f_cn, cloudnet_over_ndrop=k,

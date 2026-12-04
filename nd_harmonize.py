@@ -37,8 +37,9 @@ import matplotlib.ticker
 # name, NDROP build, Cloudnet build. Add rows as builds appear (NSA, Oliktok, Bankhead, Andoya, ... if NDROP exists).
 PAIRS = [
     ("SGP", "results/sgp/sgp_2016_2025_smps.nc", "results/sgp/sgp_cloudnet.nc"),
-    ("ENA (SMPS)", "results/ena/ena_2022_2026_smps.nc", "results/ena/ena_cloudnet_smps.nc"),
-    ("ENA (UHSAS)", "results/ena/ena_2014_2023_uhsas.nc", "results/ena/ena_cloudnet_uhsas_gen.nc"),
+    ("ENA (SMPS)", "results/ena/ena_2022_2026_smps.nc", "results/ena/ena_cloudnet_gen_smps.nc"),    # der generated from categorize
+    ("ENA (UHSAS)", "results/ena/ena_2014_2023_uhsas.nc", "results/ena/ena_cloudnet_gen_uhsas.nc"),
+    ("ENA (SMPS, portal 2026 der)", "results/ena/ena_2022_2026_smps.nc", "results/ena/ena_cloudnet_smps.nc"),
     ("LASIC", "results/lasic/lasic_2016_2017_smps.nc", "results/lasic/lasic_cloudnet_smps.nc"),
 ]
 NUM = r"(-?[\d.]+|nan)"
