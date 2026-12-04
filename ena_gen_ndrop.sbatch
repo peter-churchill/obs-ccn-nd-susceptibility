@@ -10,8 +10,13 @@
 #SBATCH -t 03:00:00
 #SBATCH -J ena_gen_nd
 #SBATCH -o logs/ena_gen_ndrop_%j.log
+# Clean environment: no modules or library paths inherited from the submitting shell (a mixed-in HDF5 crashed
+# netCDF4 at import, "free(): invalid next size"), and conda sourced explicitly (no reliance on .bashrc).
+module purge 2>/dev/null || true
+unset LD_LIBRARY_PATH PYTHONPATH
+source ~/miniconda3/etc/profile.d/conda.sh
 conda activate "${CONDA_ENV:-analysis}" || { echo "conda activate failed"; exit 1; }
-python -c "import numpy, xarray, netCDF4" || { echo "wrong python: $(which python)"; exit 1; }
+python -c "import numpy, xarray, netCDF4; print('python ok:', __import__('sys').executable)" || { echo "import check failed"; exit 1; }
 set -u
 D=data/cloudnet/arm-graciosa/der_generated
 echo "generated der: $(ls $D | wc -l) files, $(ls $D | head -1) ... $(ls $D | tail -1)"
