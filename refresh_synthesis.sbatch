@@ -7,9 +7,9 @@
 #SBATCH -A naiss2026-1-3-cpu
 #SBATCH -p cpu
 #SBATCH -n 1
-#SBATCH -c 4
-#SBATCH --mem=64G
-#SBATCH -t 05:00:00
+#SBATCH -c 1
+#SBATCH --mem=12G
+#SBATCH -t 01:30:00
 #SBATCH -J refresh
 #SBATCH -o logs/refresh_synthesis_%j.log
 set -u

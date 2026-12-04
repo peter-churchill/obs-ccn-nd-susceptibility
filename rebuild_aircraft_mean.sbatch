@@ -5,9 +5,9 @@
 #SBATCH -A naiss2026-1-3-cpu
 #SBATCH -p cpu
 #SBATCH -n 1
-#SBATCH -c 2
-#SBATCH --mem=16G
-#SBATCH -t 03:00:00
+#SBATCH -c 1
+#SBATCH --mem=8G
+#SBATCH -t 00:45:00
 #SBATCH -J acft_mean
 #SBATCH -o logs/rebuild_aircraft_mean_%j.log
 conda activate "${CONDA_ENV:-analysis}" || { echo "conda activate failed"; exit 1; }
