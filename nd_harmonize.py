@@ -167,6 +167,9 @@ def plot(h, out):
         g = m.groupby(m.index.to_period("M"))
         st = pd.DataFrame({"med": g.median(), "q25": g.quantile(0.25), "q75": g.quantile(0.75), "n": g.size()})
         st = st[st.n >= 10]
+        if st.empty:
+            ax.text(0.5, 0.5, "no month with >= 10 h", transform=ax.transAxes, ha="center", color="0.4", fontsize=8)
+            ax.set_xticks([])
         x = st.index.to_timestamp()
         ax.vlines(x, st.q25, st.q75, color="#E07B00", alpha=0.5, lw=2)
         ax.plot(x, st.med, "o", color="#E07B00", ms=3.5)
