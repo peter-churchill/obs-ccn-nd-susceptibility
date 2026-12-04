@@ -296,6 +296,9 @@ def main():
     ap.add_argument("--max-dist", type=float, default=50.0, help="km between pass and aerosol samples")
     ap.add_argument("--below-margin", type=float, default=50.0, help="m below cloud base for aerosol")
     ap.add_argument("--min-aer", type=int, default=30, help="s of below-cloud aerosol required")
+    ap.add_argument("--max-dndlogdp", type=float, default=1e5,
+                    help="cm-3; a 1-Hz aerosol second with dN/dlogDp above this at any size >= 100 nm is dropped "
+                         "(fill values, zero-flow seconds); one such second dominates a pass mean")
     ap.add_argument("--aerosol-form", choices=["auto", "per-bin", "dndlogdp"], default="auto",
                     help="how the aerosol file stores its size distribution; auto uses the file's total "
                          "concentration when present, else the long name")
@@ -355,6 +358,11 @@ def main():
         c = read_cloud(a.cloud_dir, a.nd_dmin, a.nd_dmax)
         aer, am, dnm = read_aerosol(a.aerosol_dir, cloud=c if a.clear_nd > 0 else None, clear_nd=a.clear_nd,
                                     form=a.aerosol_form)
+    bad = (aer.to_numpy()[:, dnm >= 100] > a.max_dndlogdp).any(axis=1)
+    if bad.any():
+        aer.loc[bad, :] = np.nan
+        print(f"Aerosol: dropped {int(bad.sum())} of {len(aer)} s with dN/dlogDp > {a.max_dndlogdp:g} cm-3 at >= 100 nm")
+    aer_ok = np.isfinite(aer.to_numpy()).any(axis=1)
     tot = aer.to_numpy() * np.gradient(np.log10(dnm))[None, :]
     print(f"Cloud probe: {len(c)} s on {c.index.normalize().nunique()} flights; "
           f"in cloud (Nd >= {a.min_nd}, LWC >= {a.min_lwc}): {((c.Nd >= a.min_nd) & (c.LWC >= a.min_lwc)).sum()} s; "
@@ -383,7 +391,7 @@ def main():
         tw = (am.index >= r.time - pd.Timedelta(seconds=a.max_dt)) & (am.index <= r.time + pd.Timedelta(seconds=a.max_dt))
         below = am["alt"].to_numpy() <= r.cloud_base - a.below_margin
         near = _km(r.lat, r.lon, am["lat"].to_numpy(), am["lon"].to_numpy()) <= a.max_dist
-        sel = tw & below & near
+        sel = tw & below & near & aer_ok
         if sel.sum() < a.min_aer:
             continue
         med = (np.nanmean if a.aer_stat == "mean" else np.nanmedian)(aer.to_numpy()[sel], axis=0)
