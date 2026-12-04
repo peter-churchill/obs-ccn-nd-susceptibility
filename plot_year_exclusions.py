@@ -2,6 +2,7 @@
 """Why some Cloudnet years are left out of the synthesis: one row per site (Mace Head, Hyytiala, Norunda).
 
     python plot_year_exclusions.py            # -> figures/synthesis/year_exclusions.png + results/year_exclusions.csv
+    python plot_year_exclusions.py --dcut 50 --sites Hyytiälä   # N(>50 nm) instead -> ..._n50.png/.csv
 
 Per site, from the build that still holds every year (same screens as the quicklook: cloud_frac >= 0.5,
 cloud base <= 2000 m, cloud top <= 3000 m):
@@ -33,7 +34,7 @@ SITES = [
 KEPT, DROP = "#3B6FB6", "#E07B00"           # blue / orange: safe for colour-vision deficiency
 
 
-def load(path):
+def load(path, dcut=100):
     ds = xr.open_dataset(path)
     t = pd.DatetimeIndex(ds.time.values)
     m = ds.cloud_frac.values >= 0.5
@@ -42,7 +43,7 @@ def load(path):
     if "cloud_top_height" in ds:
         m &= ds.cloud_top_height.values <= 3000
     d = ds.diameter.values
-    n100 = ds.CCN.values[:, int(np.argmin(np.abs(d - 100)))]
+    n100 = ds.CCN.values[:, int(np.argmin(np.abs(d - dcut)))]   # column "N100" holds N(>dcut)
     y = ds.CDNC.values
     ntot = ds.N_tot.values if "N_tot" in ds else np.full(len(t), np.nan)
     ok = m & np.isfinite(y) & (y > 0) & np.isfinite(n100) & (n100 > 0)
@@ -61,14 +62,21 @@ def binned(x, y, nbins=8):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--min-hours", type=int, default=10)
-    ap.add_argument("--out", default="figures/synthesis/year_exclusions.png")
+    ap.add_argument("--out", default=None, help="default figures/synthesis/year_exclusions[_n<dcut>].png")
+    ap.add_argument("--dcut", type=float, default=100,
+                    help="cutoff diameter for the aerosol number in (a) and (b), nm (e.g. 50 where Aitken particles activate)")
+    ap.add_argument("--sites", nargs="+", default=None, help="labels from SITES (default all)")
     a = ap.parse_args()
+    tag = "" if a.dcut == 100 else f"_n{a.dcut:g}"
+    a.out = a.out or f"figures/synthesis/year_exclusions{tag}.png"
+    nlab = f"N(>{a.dcut:g} nm)"
     plt.rcParams.update({"font.size": 9, "axes.titlesize": 9, "axes.labelsize": 9, "legend.fontsize": 8,
                          "xtick.labelsize": 7, "ytick.labelsize": 7, "axes.spines.top": False,
                          "axes.spines.right": False, "legend.frameon": False, "savefig.dpi": 300})
-    sites = [s for s in SITES if os.path.exists(s["file"])]
+    sites = [s for s in SITES if os.path.exists(s["file"])
+             and (a.sites is None or s["label"] in a.sites or s["label"].replace("ä", "a") in a.sites)]
     for s in SITES:
-        if s not in sites:
+        if s not in sites and not os.path.exists(s["file"]):
             print(f"missing {s['file']}: {s['label']} skipped")
     fig = plt.figure(figsize=(7.2, 2.7 * len(sites)), layout="constrained")
     subs = np.atleast_1d(fig.subfigures(len(sites), 1, hspace=0.04))
@@ -76,7 +84,7 @@ def main():
     rows, few = [], []
     logfmt = FuncFormatter(lambda v, _: f"{v:g}")
     for r, s in enumerate(sites):
-        df = load(s["file"])
+        df = load(s["file"], a.dcut)
         df["dropped"] = df.year.isin(s["drop"])
         g = df.groupby("year")
         per = pd.DataFrame({"hours": g.size(), "ratio_med": g.apply(lambda x: np.median(x.Nd / x.N100)),
@@ -102,7 +110,7 @@ def main():
         ax.yaxis.set_major_formatter(logfmt)
         ax.yaxis.set_minor_formatter(NullFormatter())
         ax.set_xticks(x, [f"{yr} ({int(h)} h)" for yr, h in zip(per.index, per.hours)], rotation=90)
-        ax.set_ylabel("Nd / N(>100 nm)")
+        ax.set_ylabel(f"Nd / {nlab}")
         subs[r].suptitle(f"{s['label']}: {s['why']}", x=0.01, ha="left", fontsize=9)
         ax.margins(x=0.06)
 
@@ -122,7 +130,7 @@ def main():
         lim = [max(5, min(np.nanpercentile(drawn, 1), min(bb[:, 1].min() for bb in bins) if bins else np.inf) / 1.5), np.nanpercentile(drawn, 99.5) * 1.5]
         lim[1] = max(lim[1], max(bb[:, 3].max() for bb in bins) * 1.3) if bins else lim[1]
         ax.plot(lim, lim, color="0.6", lw=0.8, ls=":")
-        ax.set(xscale="log", yscale="log", xlim=lim, ylim=lim, xlabel="N(>100 nm), cm$^{-3}$", ylabel="Nd, cm$^{-3}$")
+        ax.set(xscale="log", yscale="log", xlim=lim, ylim=lim, xlabel=nlab + ", cm$^{-3}$", ylabel="Nd, cm$^{-3}$")
         ax.xaxis.set_major_formatter(logfmt); ax.yaxis.set_major_formatter(logfmt)
         ax.legend(loc="best", handlelength=1.2, fontsize=7)
 
@@ -138,8 +146,8 @@ def main():
                            fontweight="bold", fontsize=10, va="bottom", ha="right")
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     fig.savefig(a.out, bbox_inches="tight")
-    pd.DataFrame(rows).to_csv("results/year_exclusions.csv", index=False, float_format="%.3f")
-    print(f"Saved {a.out} and results/year_exclusions.csv")
+    pd.DataFrame(rows).to_csv(f"results/year_exclusions{tag}.csv", index=False, float_format="%.3f")
+    print(f"Saved {a.out} and results/year_exclusions{tag}.csv")
     if few:
         print(f"Years with < {a.min_hours} h not drawn in (a) and (c): {', '.join(few)}")
 
