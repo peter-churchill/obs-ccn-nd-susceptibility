@@ -1018,15 +1018,28 @@ def cmd_quicklook(args):
     i100 = int(np.argmin(np.abs(diam - 100)))
     if notes:
         print("Screens applied to every table: " + "; ".join(notes))
+    # Aircraft builds: one row per near-base cloud pass, cloud_frac = 1 by construction (not a cloud fraction), and the
+    # bootstrap blocks are flight days. Rows of the other builds are hours.
+    aircraft = "n_aer_s" in ds or str(ds.attrs.get("note", "")).startswith("One row per near-base cloud pass")
+    unit, dunit = ("passes", "flight days") if aircraft else ("hours", "days")
+    if aircraft:
+        args.min_cloud_frac = 0.0                  # no cloud-fraction screen on passes
+        print("Aircraft build: rows are near-base cloud passes (cloud_frac = 1 by construction, no cloud-fraction "
+              "screen); the bootstrap resamples whole flight days.")
+    const_cf = np.nanmin(cf) == np.nanmax(cf)
 
     # 1. Sensitivity to the in-cloud threshold (cf. the FREQL sweep in the model).
-    print("\nCloud-fraction threshold sensitivity:")
-    print("  thresh  hours  days   S(100nm)   r(100nm)  D_Delta")
-    for thr in (0.3, 0.5, 0.6, 0.7, 0.8, 0.9):
+    sweep = () if (aircraft or const_cf) else (0.3, 0.5, 0.6, 0.7, 0.8, 0.9)
+    if sweep:
+        print("\nCloud-fraction threshold sensitivity:")
+        print(f"  thresh  {unit:>5s}  days   S(100nm)   r(100nm)  D_Delta")
+    elif not aircraft:
+        print(f"\ncloud_frac is {np.nanmax(cf):g} in every row (e.g. in-situ in-cloud hours): no threshold sweep.")
+    for thr in sweep:
         m = base & (cf >= thr)
         nd = len(np.unique(pd.DatetimeIndex(times[m]).normalize()))
         if m.sum() < 10:
-            print(f"  {thr:5.1f}  {m.sum():5d}  {nd:4d}   too few hours")
+            print(f"  {thr:5.1f}  {m.sum():5d}  {nd:4d}   too few {unit}")
             continue
         t, dd = susceptibility_table(ccn_all[m], y_all[m], diam, args.n_bins)
         dds = f"{dd:5.0f} nm" if np.isfinite(dd) else "  none"
@@ -1035,13 +1048,17 @@ def cmd_quicklook(args):
     m = base & (cf >= args.min_cloud_frac)
     n_days = len(np.unique(pd.DatetimeIndex(times[m]).normalize()))
     if m.sum() < 10:
-        sys.exit(f"Only {m.sum()} hours pass the screens; relax them.")
+        sys.exit(f"Only {m.sum()} {unit} pass the screens; relax them.")
     ccn, y, t_m = ccn_all[m], y_all[m], times[m]
     tab, d_delta = susceptibility_table(ccn, y, diam, args.n_bins)
 
     # 2. Day-block bootstrap for the main selection.
-    print(f"\nUsing cloud_frac >= {args.min_cloud_frac}: {m.sum()} hours on {n_days} days. "
-          f"Bootstrapping {args.n_boot} day-block resamples ...")
+    if aircraft:
+        print(f"\nUsing all cloud passes: {m.sum()} passes on {n_days} flight days. "
+              f"Bootstrapping {args.n_boot} flight-day-block resamples ...")
+    else:
+        print(f"\nUsing cloud_frac >= {args.min_cloud_frac}: {m.sum()} hours on {n_days} days. "
+              f"Bootstrapping {args.n_boot} day-block resamples ...")
     s_boot, dd_boot = bootstrap_by_day(t_m, ccn, y, diam, args.n_boot, args.n_bins)
     ci = np.array([_ci(s_boot[:, i]) for i in range(len(diam))])
     tab["S_lo"], tab["S_hi"] = ci[:, 0], ci[:, 1]
@@ -1075,10 +1092,10 @@ def cmd_quicklook(args):
                    (f"solar zenith > {args.sza_split:g} deg", z > args.sza_split)]
     if groups:
         print("\nRegime comparison (same screens; 95% day-block CIs):")
-        print(f"  {'group':30s} hours  S(100nm) [CI]            D_Delta [CI]")
+        print(f"  {'group':30s} {unit:>6s} S(100nm) [CI]            D_Delta [CI]")
         for name, g in groups:
             if g.sum() < 30:
-                print(f"  {name:30s} {g.sum():5d}  too few hours")
+                print(f"  {name:30s} {g.sum():5d}  too few {unit}")
                 continue
             tg, ddg = susceptibility_table(ccn[g], y[g], diam, args.n_bins)
             sb, db = bootstrap_by_day(t_m[g], ccn[g], y[g], diam, args.n_boot,
@@ -1124,8 +1141,9 @@ def cmd_quicklook(args):
     sub = f"; {'; '.join(notes)}" if notes else ""
     tsel = pd.DatetimeIndex(t_m)
     site = ds.attrs.get("site", "ARM ENA").split(" (")[0]
-    fig.suptitle(f"{site} {tsel.min():%b %Y} - {tsel.max():%b %Y}: {m.sum()} h on {n_days} days, "
-                 f"cloud_frac >= {args.min_cloud_frac}{sub}", fontsize=10)
+    sel_txt = (f"{m.sum()} passes on {n_days} flight days" if aircraft else
+               f"{m.sum()} h on {n_days} days, cloud_frac >= {args.min_cloud_frac}")
+    fig.suptitle(f"{site} {tsel.min():%b %Y} - {tsel.max():%b %Y}: {sel_txt}{sub}", fontsize=10)
     fig.tight_layout()
     stem = (os.path.splitext(args.file)[0] + (f"_{args.tag}" if getattr(args, "tag", None) else "")
             + (f"_sza{args.max_sza:g}" if getattr(args, "max_sza", None) is not None else ""))
