@@ -2,25 +2,33 @@
 """Liquid-water-path offset screen for every Cloudnet source in the synthesis.
 
     python lwp_offset_qc.py --stage list              # which builds, Cloudnet site ids, date ranges, local LWP files
-    python lwp_offset_qc.py --stage download          # login node (internet): Cloudnet lwc files for each build's period
+    python lwp_offset_qc.py --stage download          # login node (internet): lwc for each build's period, and
+                                                      # classification for the days within +-1 day of its hours
     sbatch lwp_offset_qc.sbatch                       # --stage qc: offsets, screened builds, quicklooks, figures
     python lwp_offset_qc.py --stage qc --sites norunda hyytiala --n-boot 100      # a few sites, quicker
+    python lwp_offset_qc.py --stage qc --clear-source lwc                         # the first, looser definition
 
 Why: the scaled-Frisch droplet number depends strongly on the LWP. With no liquid in the column the LWP should be ~0;
 at Norunda it was 17-150 g m-2 for 14 months (single 89-GHz radar channel), which multiplied Nd. Radome water, snow and
 water vapour (single channel) can do the same for shorter periods at any site.
 
-Offset per hour: the median clear-sky LWP (profiles with no liquid in the column; >= 20 per hour) over a centred
+Clear sky (--clear-source classification, default): profiles where the Cloudnet classification puts every pixel in
+"clear sky", "aerosols", "insects" or "aerosols & insects" (target_classification 0, 8, 9, 10): no droplets, drizzle,
+rain, ice or melting anywhere in the column, so the radiometer should see no liquid at all. The first version
+(--clear-source lwc: no liquid retrieved in the lwc product) also counted columns where the lidar was blocked by ice,
+snow or rain and liquid above went undetected, which gave large positive "offsets" in cloudy weather.
+Offset per hour: the median clear-sky LWP (>= 20 clear profiles per hour) over a centred
 --window-h window (default 49 h, >= 3 clear hours in it); hours without enough clear sky nearby have an unknown offset
 and are kept (counted in the table). An hour is dropped when |offset| > threshold.
-From the Cloudnet lwc product (data/cloudnet/<site>/lwc/); days without an lwc file fall back to categorize files
-(data/cloudnet/<site>/categorize*/: lwp and the droplet bit of category_bits), e.g. the generated Mace Head 2008-12 der.
+LWP from the Cloudnet lwc product (data/cloudnet/<site>/lwc/), else categorize files (data/cloudnet/<site>/categorize*/);
+with --clear-source classification the clear profiles come from data/cloudnet/<site>/classification/ (days without a
+classification file give no clear-sky value: the offset there is unknown and the hour is kept).
 
 For each source (the synthesis file, and its parent build if it was made with drop_years.py):
   * the quicklook with the source's own screens on: as is, and with the offset screen at --thresholds (10 15 25 g m-2);
   * <stem>_lwpqc.nc at --default-threshold (15) with lwp_offset per hour, and its quicklook (.txt/.csv/.png).
-Writes results/lwp_qc/lwp_qc_summary.csv, results/lwp_qc/<site>_lwp_hourly.csv.gz (cache),
-figures/synthesis/lwp_offset_overview.png (monthly clear-sky LWP, site x month) and figures/synthesis/lwp_qc_effect.png.
+Writes results/lwp_qc/lwp_qc_summary[_lwc].csv, results/lwp_qc/<site>_lwp_hourly_<source>.csv.gz (cache),
+figures/synthesis/lwp_offset_overview[_lwc].png (monthly clear-sky LWP, site x month) and lwp_qc_effect[_lwc].png.
 """
 import argparse
 import glob
@@ -39,6 +47,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from plot_s_at_ddelta import SOURCES, SKIP  # noqa: E402
 
 NUM = r"(-?[\d.]+|nan)"
+CLEAR_CLASSES = (0, 8, 9, 10)          # classification: clear sky, aerosols, insects, aerosols & insects
 OUT = "results/lwp_qc"
 
 
@@ -123,14 +132,36 @@ def _gm2(ds):
     return v * 1000.0 if str(ds["lwp"].attrs.get("units", "kg m-2")).replace(" ", "").startswith("kg") else v
 
 
-def read_site_lwp(site, start, end):
+def _day(f):
+    return (re.findall(r"(\d{8})", os.path.basename(f)) or [None])[0]
+
+
+def _classification_clear(f, t_lwp):
+    """Clear-sky flag on the LWP time grid from a Cloudnet classification file (None if unreadable)."""
+    try:
+        with xr.open_dataset(f) as ds:
+            tc = ds["target_classification"].values
+            tt = pd.DatetimeIndex(ds["time"].values)
+    except (OSError, ValueError, KeyError):
+        return None
+    clear = np.isin(np.nan_to_num(tc, nan=-1).astype(int), CLEAR_CLASSES).all(axis=1)
+    s = pd.Series(clear, index=tt)
+    s = s[~s.index.duplicated()].sort_index()
+    m = s.reindex(t_lwp, method="nearest", tolerance=pd.Timedelta(seconds=20))
+    return m.fillna(False).to_numpy(dtype=bool)
+
+
+def read_site_lwp(site, start, end, clear_source="classification"):
     sdir = os.path.join("data", "cloudnet", site)
-    day = lambda f: (re.findall(r"(\d{8})", os.path.basename(f)) or [None])[0]
+    day = _day
     lwc = {day(f): f for f in glob.glob(os.path.join(sdir, "lwc", "*.nc"))}
     cat = {}
     for f in glob.glob(os.path.join(sdir, "categorize*", "*.nc")):
         cat.setdefault(day(f), f)
+    cls = {day(f): f for f in glob.glob(os.path.join(sdir, "classification", "*.nc"))}
     days = [d for d in sorted(set(lwc) | set(cat)) if d and start <= pd.Timestamp(d) <= end]
+    if clear_source == "classification":
+        print(f"    classification files for {sum(d in cls for d in days)} of {len(days)} LWP days")
     parts, n_lwc, n_cat = [], 0, 0
     for k, d in enumerate(days):
         f = lwc.get(d) or cat.get(d)
@@ -154,6 +185,9 @@ def read_site_lwp(site, start, end):
             print(f"    skipped {os.path.basename(f)}: {e}")
             continue
         ok = np.isfinite(lwp)
+        if clear_source == "classification":
+            c2 = _classification_clear(cls[d], t) if d in cls else None
+            clear = c2 if c2 is not None else np.zeros(len(t), bool)
         parts.append(_hourly(t, lwp, clear & ok, liq & ok))
         if (k + 1) % 500 == 0:
             print(f"    {k + 1}/{len(days)} days", flush=True)
@@ -169,6 +203,51 @@ def offset_series(h, window_h, min_clear_profiles=20, min_clear_hours=3):
     return full.rolling(window_h, center=True, min_periods=min_clear_hours).median()
 
 
+# ------------------------------------------------------------------ download
+def download(site, product, start, end, days=None):
+    """Cloudnet files of one product between start and end (only the given days, if any) into data/cloudnet/<site>/<product>/."""
+    import time
+    import urllib.request
+    from cloudnet_download import file_list
+    files = file_list(site, product, f"{start:%Y-%m-%d}", f"{end:%Y-%m-%d}")
+    if days is not None:
+        want = {f"{d:%Y-%m-%d}" for d in days}
+        files = [f for f in files if f["measurementDate"] in want]
+    best = {}
+    for f in files:                                   # one per day, current preferred over legacy
+        d = f["measurementDate"]
+        if d not in best or (best[d].get("legacy", False) and not f.get("legacy", False)):
+            best[d] = f
+    files = [best[d] for d in sorted(best)]
+    out = os.path.join("data", "cloudnet", site, product)
+    os.makedirs(out, exist_ok=True)
+    n = dict(have=0, got=0, failed=0)
+    gb = sum(int(f.get("size") or 0) for f in files) / 1e9
+    print(f"{site} {product}: {len(files)} files ({gb:.2f} GB) -> {out}", flush=True)
+    for f in files:
+        dest = os.path.join(out, f["filename"])
+        if os.path.exists(dest) and os.path.getsize(dest) == int(f.get("size") or -1):
+            n["have"] += 1
+            continue
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(f["downloadUrl"], timeout=300) as r, open(dest + ".part", "wb") as fh:
+                    while True:
+                        chunk = r.read(1 << 20)
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+                os.replace(dest + ".part", dest)
+                n["got"] += 1
+                break
+            except Exception as e:                     # network hiccup: retry, then report
+                if attempt == 2:
+                    print(f"  failed {f['filename']}: {e}")
+                    n["failed"] += 1
+                time.sleep(5)
+    print(f"  {n}", flush=True)
+
+
 # ------------------------------------------------------------------ main
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -179,6 +258,9 @@ def main():
     ap.add_argument("--window-h", type=int, default=49)
     ap.add_argument("--n-boot", type=int, default=300)
     ap.add_argument("--refresh", action="store_true", help="re-read the LWP files instead of the caches")
+    ap.add_argument("--clear-source", choices=["classification", "lwc"], default="classification",
+                    help="what counts as clear sky (see above)")
+    ap.add_argument("--products", nargs="+", default=["lwc", "classification"], help="for --stage download")
     a = ap.parse_args()
     srcs = cloudnet_sources()
     if a.sites:
@@ -196,17 +278,18 @@ def main():
         return
 
     if a.stage == "download":
-        from cloudnet_download import cmd_download
         for s in srcs:
             if not s.site:
                 print(f"{s.label}: no Cloudnet site id in the build's der_dir; skipped")
                 continue
-            st = s.start
-            if s.parent:
-                with xr.open_dataset(s.parent) as ds:
-                    st = min(st, pd.DatetimeIndex(ds.time.values).min().normalize())
-            cmd_download(SimpleNamespace(site=s.site, product="lwc", start=f"{st:%Y-%m-%d}",
-                                         end=f"{s.end:%Y-%m-%d}", out="data/cloudnet"))
+            days = set()
+            for f in [s.nc] + ([s.parent] if s.parent else []):
+                with xr.open_dataset(f) as ds:
+                    d = pd.DatetimeIndex(ds.time.values).normalize().unique()
+                days |= {x + pd.Timedelta(days=k) for x in d for k in (-1, 0, 1)}
+            st, en = min(days), max(days)
+            for prod in a.products:
+                download(s.site, prod, st, en, days if prod == "classification" else None)
         return
 
     rows, monthly = [], []
@@ -218,12 +301,13 @@ def main():
                 continue
             files = [(s.nc, "synthesis")] + ([(s.parent, "full build")] if s.parent else [])
             t0 = min(pd.DatetimeIndex(xr.open_dataset(f).time.values).min() for f, _ in files).normalize()
-            cache = os.path.join(OUT, f"{s.site}_lwp_hourly.csv.gz")
+            cache = os.path.join(OUT, f"{s.site}_lwp_hourly_{a.clear_source}.csv.gz")
             if os.path.exists(cache) and not a.refresh:
                 h = pd.read_csv(cache, index_col=0, parse_dates=True)
                 n_lwc = n_cat = None
             else:
-                h, n_lwc, n_cat = read_site_lwp(s.site, t0 - pd.Timedelta(days=2), s.end + pd.Timedelta(days=2))
+                h, n_lwc, n_cat = read_site_lwp(s.site, t0 - pd.Timedelta(days=2), s.end + pd.Timedelta(days=2),
+                                                a.clear_source)
                 if h is None:
                     print("  no lwc or categorize files with LWP; run --stage download")
                     rows.append(dict(label=s.label, site=s.site, note="no LWP files"))
@@ -236,9 +320,9 @@ def main():
             mon["label"] = s.label
             monthly.append(mon.reset_index(names="month"))
             off = offset_series(h, a.window_h)
-            print(f"  clear-sky LWP: median {c.median():.1f} g m-2, 90th pct of hourly |offset| "
-                  f"{off.abs().quantile(0.9):.1f}; months with median > 15: {(mon.clear_lwp.abs() > 15).sum()} of "
-                  f"{mon.clear_lwp.notna().sum()}")
+            print(f"  clear-sky LWP ({a.clear_source}): {c.count()} clear hours, median {c.median():.1f} g m-2, "
+                  f"90th pct of hourly |offset| {off.abs().quantile(0.9):.1f}; months with |median| > 15: "
+                  f"{(mon.clear_lwp.abs() > 15).sum()} of {mon.clear_lwp.notna().sum()}")
             qa = ql_args(s.txt)
             for f, which in files:
                 ds = xr.open_dataset(f).load()
@@ -256,9 +340,11 @@ def main():
                     sub["lwp_offset"] = ("time", o[keep], {"units": "g m-2",
                                                            "long_name": f"clear-sky LWP, centred {a.window_h}-h median"})
                     sub.attrs.update(lwp_offset_threshold=thr, lwp_offset_window_h=a.window_h, derived_from=f,
+                                     lwp_clear_source=a.clear_source,
                                      lwp_qc_note="hours with |clear-sky LWP offset| > threshold removed (lwp_offset_qc.py)")
                     keep_file = which == "synthesis" and thr == a.default_threshold
-                    path = f[:-3] + "_lwpqc.nc" if keep_file else os.path.join(tmp, "q.nc")
+                    tag = "_lwpqc" if a.clear_source == "classification" else "_lwpqc_lwc"
+                    path = f[:-3] + tag + ".nc" if keep_file else os.path.join(tmp, "q.nc")
                     sub.to_netcdf(path)
                     r = quicklook(path, qa, a.n_boot, keep_txt=path[:-3] + "_quicklook.txt" if keep_file else None)
                     rows.append(dict(label=s.label, site=s.site, file=f, which=which, threshold=thr,
@@ -268,15 +354,18 @@ def main():
                           f"(removed {1 - keep.mean():.0%})", flush=True)
                     if not keep_file:
                         os.remove(path)
+    sfx = "" if a.clear_source == "classification" else "_lwc"
     df = pd.DataFrame(rows)
-    df.to_csv(os.path.join(OUT, "lwp_qc_summary.csv"), index=False, float_format="%.4g")
+    df["clear_source"] = a.clear_source
+    df.to_csv(os.path.join(OUT, f"lwp_qc_summary{sfx}.csv"), index=False, float_format="%.4g")
     if monthly:
         mm = pd.concat(monthly)
-        mm.to_csv(os.path.join(OUT, "lwp_clear_monthly.csv"), index=False, float_format="%.3g")
-        plot_overview(mm, "figures/synthesis/lwp_offset_overview.png")
+        mm.to_csv(os.path.join(OUT, f"lwp_clear_monthly{sfx}.csv"), index=False, float_format="%.3g")
+        plot_overview(mm, f"figures/synthesis/lwp_offset_overview{sfx}.png", a.clear_source)
     if "S" in df:
-        plot_effect(df, a.default_threshold, "figures/synthesis/lwp_qc_effect.png")
-    print(f"\nSaved {OUT}/lwp_qc_summary.csv, figures/synthesis/lwp_offset_overview.png, figures/synthesis/lwp_qc_effect.png")
+        plot_effect(df, a.default_threshold, f"figures/synthesis/lwp_qc_effect{sfx}.png")
+    print(f"\nSaved {OUT}/lwp_qc_summary{sfx}.csv, figures/synthesis/lwp_offset_overview{sfx}.png, "
+          f"figures/synthesis/lwp_qc_effect{sfx}.png")
 
 
 # ------------------------------------------------------------------ figures
@@ -290,7 +379,7 @@ def _style():
     return plt
 
 
-def plot_overview(mm, out):
+def plot_overview(mm, out, clear_source="classification"):
     """Site x month heat map of the monthly median clear-sky LWP (diverging: offsets go both ways around 0)."""
     plt = _style()
     import matplotlib.dates as mdates
@@ -311,7 +400,9 @@ def plot_overview(mm, out):
     ax.set_facecolor("0.93")
     ax.tick_params(axis="y", length=0)
     fig.colorbar(pc, ax=ax, label="clear-sky LWP, g m$^{-2}$", extend="both", shrink=0.9)
-    ax.set_title("Monthly median LWP with no liquid in the column (should be ~0; grey = no data)", loc="left", fontsize=9)
+    what = ("cloud-free columns (classification: only clear sky, aerosol or insects)" if clear_source == "classification"
+            else "columns with no liquid retrieved (lwc product)")
+    ax.set_title(f"Monthly median LWP in {what};\nshould be ~0, grey = no data", loc="left", fontsize=9)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     fig.savefig(out, bbox_inches="tight")
 
@@ -326,6 +417,7 @@ def plot_effect(df, thr, out):
     y = np.arange(len(labels))[::-1]
     for ax, (v, lo, hi, xl) in zip(axs, (("S", "S_lo", "S_hi", "S(100 nm)"), ("DD", "DD_lo", "DD_hi", "D$_\\Delta$, nm"))):
         for k, (case, col, dy) in enumerate((("none", "0.55", 0.15), ("thr", "#3B6FB6", -0.15))):
+            labelled = False
             for i, lab in enumerate(labels):
                 r = d[(d.label == lab) & ((d.threshold.astype(str) == "none") == (case == "none"))]
                 if r.empty:
@@ -333,7 +425,9 @@ def plot_effect(df, thr, out):
                 r = r.iloc[0]
                 ax.plot([r[lo], r[hi]], [y[i] + dy] * 2, color=col, lw=1.6)
                 ax.plot(r[v], y[i] + dy, "o", color=col, ms=3.5,
-                        label=("as in the synthesis" if case == "none" else f"|offset| <= {thr:g} g m$^{{-2}}$") if i == 0 else None)
+                        label=None if labelled else
+                        ("as in the synthesis" if case == "none" else f"|offset| <= {thr:g} g m$^{{-2}}$"))
+                labelled = True
         ax.set_xlabel(xl)
     axs[0].set_yticks(y, labels)
     axs[0].legend(loc="lower right")
