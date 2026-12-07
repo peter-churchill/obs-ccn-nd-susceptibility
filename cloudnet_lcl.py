@@ -4,6 +4,7 @@
     python cloudnet_lcl.py --stage list                  # sites, LCL source, how many model files are local
     python cloudnet_lcl.py --stage download              # login node: Cloudnet model files for the built days
     python cloudnet_lcl.py --stage plot                  # LCL per hour, figure and table (quick; login node is fine)
+    python cloudnet_lcl.py --stage plot --refresh        # recompute every hourly LCL table
     python cloudnet_lcl.py --stage plot --extra results/lindenberg/lindenberg_cloudnet.nc results/munich/munich_cloudnet.nc
 
 Surface LCL from the Lawrence (2005) approximation, 125 m per K of dew-point depression (Magnus dew point), as in
@@ -14,7 +15,7 @@ arm_ena_nd_pnsd.read_met_lcl. dz = cloud base - LCL; dz <= 150 m counts as coupl
     Cloudnet cloud base is the lowest reliable liquid pixel above the radar.
 Hours: cloud_frac >= --min-cf (0.5), as in the cloud-height notebook. Mountain sites (Maido, Schneefernerhaus) are
 drawn but the LCL there is of the air at the station, so "coupled" means something different.
-Writes results/<site>/<build>_lcl.csv (hourly LCL and dz for Cloudnet builds), results/cloud_heights/decoupling_all_sites.csv
+Writes results/<site>/<build>_lcl_v2.csv (hourly LCL and dz for Cloudnet builds), results/cloud_heights/decoupling_all_sites.csv
 and figures/cloud_heights/decoupling_all_sites.png (one panel per regime, step histograms as for the ARM sites).
 """
 import argparse
@@ -137,55 +138,72 @@ def _first(ds, names):
     return next((n for n in names if n in ds), None)
 
 
+def _dewpoint(Tc, rh=None, q=None, p=None):
+    """Magnus dew point (deg C) from RH (% or fraction) or from specific humidity and pressure."""
+    if rh is None:
+        if q is None or p is None:
+            return None
+        e = q * p / (0.622 + 0.378 * q)                          # Pa
+        rh = 100.0 * e / (611.2 * np.exp(17.625 * Tc / (243.04 + Tc)))
+    elif np.nanmax(rh) <= 1.5:
+        rh = rh * 100.0
+    rh = np.clip(rh, 1, 100)
+    a, b = 17.625, 243.04
+    g = np.log(rh / 100.0) + a * Tc / (b + Tc)
+    return b * g / (a - g)
+
+
+def _degc(x):
+    x = np.asarray(x, dtype=float)
+    return x - 273.15 if np.nanmedian(x) > 150 else x
+
+
 def model_lcl(f):
-    """Hourly surface LCL (m) from one Cloudnet model file; None if the file lacks temperature or humidity."""
+    """Hourly surface LCL (m) from one Cloudnet model file; None if it lacks temperature and humidity.
+
+    Order of preference: 2-m temperature with 2-m dew point (newer ECMWF and ICON files), 2-m RH, or 2-m q with
+    surface pressure (older ECMWF files); else the lowest model level (rh, or q with pressure).
+    """
     with xr.open_dataset(f) as ds:
         t = pd.DatetimeIndex(ds["time"].values)
+        val = lambda n: ds[n].values.astype(float) if n else None   # noqa: E731
+        Tc = td = None
         tn = _first(ds, ["sfc_temp_2m", "temperature_2m", "t2m"])
         if tn is not None:
-            T = ds[tn].values.astype(float)
-            rn, qn, pn = _first(ds, ["sfc_rh_2m", "rh_2m"]), _first(ds, ["sfc_q_2m", "q_2m"]), _first(ds, ["sfc_pressure"])
-            rh = ds[rn].values.astype(float) if rn else None
-            q = ds[qn].values.astype(float) if qn else None
-            p = ds[pn].values.astype(float) if pn else None
-        else:
-            if "temperature" not in ds:
-                return None
+            Tc = _degc(ds[tn].values)
+            dn = _first(ds, ["sfc_dewpoint_temp_2m", "dewpoint_temp_2m", "d2m"])
+            if dn is not None:
+                td = np.minimum(_degc(ds[dn].values), Tc)
+            else:
+                td = _dewpoint(Tc, rh=val(_first(ds, ["sfc_rh_2m", "rh_2m"])),
+                               q=val(_first(ds, ["sfc_q_2m", "q_2m"])), p=val(_first(ds, ["sfc_pressure"])))
+        if (td is None or not np.isfinite(td).any()) and "temperature" in ds:   # lowest model level
             h = ds["height"].values.astype(float) if "height" in ds else None
             if h is None:
                 k = int(np.nanargmax(np.nanmean(ds["pressure"].values, axis=0))) if "pressure" in ds else 0
             else:                                              # lowest level, whatever the level order
                 k = int(np.nanargmin(np.nanmean(h, axis=0) if h.ndim == 2 else h))
-            T = ds["temperature"].values[:, k].astype(float)
-            rh = ds["rh"].values[:, k].astype(float) if "rh" in ds else None
-            q = ds["q"].values[:, k].astype(float) if "q" in ds else None
-            p = ds["pressure"].values[:, k].astype(float) if "pressure" in ds else None
-    Tc = T - 273.15 if np.nanmedian(T) > 150 else T
-    if rh is not None:
-        rh = rh * 100.0 if np.nanmax(rh) <= 1.5 else rh
-    elif q is not None and p is not None:
-        e = q * p / (0.622 + 0.378 * q)                          # Pa
-        es = 611.2 * np.exp(17.625 * Tc / (243.04 + Tc))
-        rh = 100.0 * e / es
-    else:
+            lev = lambda n: ds[n].values[:, k].astype(float) if n in ds else None   # noqa: E731
+            Tc = _degc(lev("temperature"))
+            td = _dewpoint(Tc, rh=lev("rh"), q=lev("q"), p=lev("pressure"))
+    if td is None:
         return None
-    rh = np.clip(rh, 1, 100)
-    a, b = 17.625, 243.04
-    g = np.log(rh / 100.0) + a * Tc / (b + Tc)
-    td = b * g / (a - g)
     s = pd.Series(125.0 * (Tc - td), index=t)
     return s.groupby(s.index.floor("h")).mean()
 
 
-def lcl_for_build(src):
-    """Hourly LCL and dz for a Cloudnet build; cached in results/<site>/<build>_lcl.csv."""
-    cache = src["nc"][:-3] + "_lcl.csv"
+def lcl_for_build(src, refresh=False):
+    """Hourly LCL and dz for a Cloudnet build; cached in results/<site>/<build>_lcl_v2.csv.
+
+    v2: reads the 2-m dew point of newer model files. A cache with no finite LCL is recomputed; --refresh redoes all.
+    """
+    cache = src["nc"][:-3] + "_lcl_v2.csv"
     with xr.open_dataset(src["nc"]) as ds:
         t = pd.DatetimeIndex(ds.time.values).floor("h")
         base = ds["cloud_base_height"].values.astype(float) if "cloud_base_height" in ds else np.full(len(t), np.nan)
-    if os.path.exists(cache):
+    if os.path.exists(cache) and not refresh:
         c = pd.read_csv(cache, index_col=0, parse_dates=True)
-        if len(c) == len(t):
+        if len(c) == len(t) and np.isfinite(c["lcl_height"]).any():
             return c
     files = {(re.findall(r"(\d{8})", os.path.basename(f)) or [None])[0]: f
              for f in glob.glob(os.path.join("data", "cloudnet", src["site"], "model", "*.nc"))}
@@ -194,7 +212,8 @@ def lcl_for_build(src):
         if d in files:
             try:
                 s = model_lcl(files[d])
-            except (OSError, ValueError, KeyError):
+            except (OSError, ValueError, KeyError, IndexError) as e:
+                print(f"   {os.path.basename(files[d])}: {e}")
                 s = None
             if s is not None:
                 parts.append(s)
@@ -203,6 +222,8 @@ def lcl_for_build(src):
     c = pd.DataFrame({"lcl_height": lcl.to_numpy(), "cloud_base_height": base,
                       "decoupling_dz": base - lcl.to_numpy()}, index=t)
     c.to_csv(cache, float_format="%.1f")
+    print(f"   {src['label']}: LCL for {int(np.isfinite(c['lcl_height']).sum())} of {len(c)} h "
+          f"({len(files)} model files) -> {cache}", flush=True)
     return c
 
 
@@ -212,6 +233,7 @@ def main():
     ap.add_argument("--stage", choices=["list", "download", "plot"], default="list")
     ap.add_argument("--extra", nargs="*", default=[], help="further Cloudnet builds not yet in plot_s_at_ddelta.SOURCES")
     ap.add_argument("--min-cf", type=float, default=0.5)
+    ap.add_argument("--refresh", action="store_true", help="recompute every cached hourly LCL table")
     ap.add_argument("--out", default="figures/cloud_heights/decoupling_all_sites.png")
     a = ap.parse_args()
     srcs = sources([x for x in a.extra if os.path.exists(x)])
@@ -241,7 +263,7 @@ def main():
             if not s["site"]:
                 print(f"{s['label']}: no Cloudnet site id; skipped")
                 continue
-            c = lcl_for_build(s)
+            c = lcl_for_build(s, refresh=a.refresh)
             dz = c["decoupling_dz"].to_numpy()
             lcl_src = "Cloudnet model"
         dz = dz[(cf >= a.min_cf) & np.isfinite(dz)]
@@ -264,31 +286,42 @@ def main():
     print(f"\nSaved results/cloud_heights/decoupling_all_sites.csv and {a.out}")
 
 
-def plot(data, out):
+def _label(r):
+    method = "NDROP" if r["method"] == "Ground NDROP" else "Cloudnet"
+    site = re.sub(r"\s*\((Cloudnet|NDROP)[^)]*\)", "", r["site"]).strip()   # no "SGP (Cloudnet) (Cloudnet)"
+    return site, method
+
+
+def plot(data, out, lo=-1000, hi=3000, width=50):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    plt.rcParams.update({"font.size": 9, "axes.labelsize": 9, "xtick.labelsize": 7, "ytick.labelsize": 7,
-                         "legend.fontsize": 6.5, "legend.frameon": False, "axes.spines.top": False,
+    plt.rcParams.update({"font.size": 9, "axes.labelsize": 9, "xtick.labelsize": 8, "ytick.labelsize": 8,
+                         "legend.fontsize": 7, "legend.frameon": False, "axes.spines.top": False,
                          "axes.spines.right": False, "savefig.dpi": 300})
     regs = [r for r in REG_ORDER + ["Other"] if any(d[0]["regime"] == r for d in data)]
-    fig, axs = plt.subplots(len(regs), 1, figsize=(7.2, 2.3 * len(regs)), sharex=True, layout="constrained",
+    fig, axs = plt.subplots(len(regs), 1, figsize=(9.0, 2.3 * len(regs)), sharex=True, layout="constrained",
                             squeeze=False)
-    bins = np.arange(-1000, 3050, 50)
+    bins = np.arange(lo, hi + width, width)
     for ax, reg in zip(axs[:, 0], regs):
         dd = sorted([d for d in data if d[0]["regime"] == reg], key=lambda d: -d[0]["pct_coupled"])
         cols = plt.cm.tab10.colors if len(dd) <= 10 else plt.cm.tab20.colors
         for (r, dz), col in zip(dd, cols):
-            ls = "-" if r["method"] == "Ground NDROP" else "--"
-            ax.hist(np.clip(dz, -1000, 3000), bins=bins, histtype="step", lw=1.4, ls=ls, color=col, density=True,
-                    label=f"{r['site']} ({'NDROP' if r['method'] == 'Ground NDROP' else 'Cloudnet'}): "
-                          f"{r['pct_coupled']:.0f}% coupled, {r['hours']} h")
+            site, method = _label(r)
+            out_pct = 100 * np.mean((dz < lo) | (dz > hi))
+            # density relative to ALL hours, so hours outside the axis range are not piled into the edge bins
+            ax.hist(dz[(dz >= lo) & (dz <= hi)], bins=bins, histtype="step", lw=1.4,
+                    ls="-" if method == "NDROP" else "--", color=col,
+                    weights=np.full(int(((dz >= lo) & (dz <= hi)).sum()), 1.0 / (len(dz) * width)),
+                    label=f"{site} ({method}): {r['pct_coupled']:.0f}% coupled, {r['hours']} h"
+                          + (f", {out_pct:.0f}% off axis" if out_pct >= 0.5 else ""))
         ax.axvline(COUPLED_DZ, color="k", ls=":", lw=1)
-        ax.set_ylabel("density")
+        ax.set_ylabel("density, m$^{-1}$")
         ax.set_title(reg, loc="left", fontsize=9)
-        ax.legend(loc="upper right", ncols=1 if len(dd) <= 6 else 2)
-    axs[-1, 0].set_xlabel("cloud base − surface LCL, m   (solid: NDROP with ARM met; dashed: Cloudnet with model LCL)")
-    axs[-1, 0].set_xlim(-1000, 3000)
+        ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), ncols=1, handlelength=2.2)
+    axs[-1, 0].set_xlabel("cloud base − surface LCL, m   (solid: NDROP with ARM met; dashed: Cloudnet with model LCL; "
+                          f"dotted: {COUPLED_DZ:.0f} m)")
+    axs[-1, 0].set_xlim(lo, hi)
     for k, ax in enumerate(axs[:, 0]):
         ax.text(-0.01, 1.02, "abcde"[k], transform=ax.transAxes, fontweight="bold", fontsize=10, ha="right", va="bottom")
     os.makedirs(os.path.dirname(out), exist_ok=True)
