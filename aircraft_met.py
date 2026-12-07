@@ -33,10 +33,14 @@ from aircraft_inventory import GROUPS, base_name  # noqa: E402
 PREFER = {
     "w": ["vert_wind_speed", "vertical_wind_speed", "vertical_wind", "WIC", "WI", "w", "W", "W_FastMeas"],
     "T": ["static_air_temperature", "static_air_temp", "temperature_static", "ATX", "Static_Air_Temp",
-          "Ts", "ambient_temperature", "air_temperature", "temperature"],
+          "Ts", "ambient_temp", "ambient_temperature", "air_temperature", "temperature"],   # ambient_temp: ARM aafmerged
     "P": ["static_pressure", "pressure_static", "PSXC", "PSX", "Static_Pressure", "ambient_pressure", "pressure"],
 }
 NOT_AIR_W = re.compile(r"^(vertical_?speed|vertical_velocity_?platform|climb|vspd)$", re.I)  # aircraft climb rate
+# temperatures of an instrument, inlet or the cabin, or derived ones, never the air: the ARM merge file has
+# fims_temperature described as "Ambient temperature from fast integrating mobility spectrometer" (~29 C)
+NOT_AIR_T = re.compile(r"fims|ccn|neph|inlet|cabin|sample|isok|potential|theta|dew|total|recovery|unstable|"
+                       r"inst|box|sheath|cpc|smps|uhsas|pcasp|ams|psap|clap", re.I)
 AMS_SPECIES = {"org": r"org(anics?)?", "so4": r"so4|sulfate|sulphate", "nh4": r"nh4|ammonium",
                "no3": r"no3|nitrate", "chl": r"chl|chloride"}
 AMS_EXCLUDE = re.compile(r"err|qc|flag|unc|prec|lod|detect|_alt|_lat|_lon|coarse|calc|mass_?spec_?pm|ratio", re.I)
@@ -128,6 +132,8 @@ def _pick(df, group):
         for n in names:
             if bn[n].lower() == want.lower() and not (group == "w" and NOT_AIR_W.match(bn[n])):
                 return n
+    if group == "T":
+        names = [n for n in names if not NOT_AIR_T.search(n)]
     pat = GROUPS["p" if group == "P" else group]
     desc = df.attrs.get("desc", {})
     for n in names:
