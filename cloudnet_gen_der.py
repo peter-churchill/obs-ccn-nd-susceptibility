@@ -54,6 +54,8 @@ SPEC = {
     "vehmasmaki": ("ebas", "FI0063R:dmps", "results/vehmasmaki", "vehmasmaki_cloudnet", "Kuopio Vehmasmaki"),
     "mace-head": ("ebas", "IE0031R:smps", "results/mace-head", "mace-head_cloudnet", "Mace Head"),
     "cabauw": ("ebas", "NL0011R:smps", "results/cabauw", "cabauw_cloudnet", "Cabauw"),
+    "chilbolton": ("ebas", "GB0036R:smps", "results/chilbolton", "chilbolton_cloudnet", "Chilbolton (EBAS GB0036R SMPS, 49 km)"),
+    "sodankyla": ("ebas", "FI0023R:dmps", "results/sodankyla", "sodankyla_cloudnet", "Sodankyla (EBAS FI0023R DMPS, 134 km)"),
 }
 
 
