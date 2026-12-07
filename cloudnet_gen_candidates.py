@@ -36,7 +36,8 @@ DAY = re.compile(r"\.(\d{8})\.\d{6}\.")
 
 
 def dates(s, site, product):
-    f = s.get(f"{CN}/files", params={"site": site, "product": product, "showLegacy": "true"}, timeout=300).json()
+    f = s.get(f"{CN}/files", params={"site": site, "product": product, "showLegacy": "true",
+                                           "dateFrom": "2000-01-01", "dateTo": pd.Timestamp.today().strftime("%Y-%m-%d")}, timeout=300).json()
     return {pd.Timestamp(v["measurementDate"]) for v in f}
 
 
