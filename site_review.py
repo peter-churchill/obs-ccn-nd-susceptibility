@@ -6,8 +6,9 @@
     python site_review.py --sites LASIC Hyytiala --n-boot 100
 
 A site is the part of the SOURCES label before " (": LASIC (SMPS), LASIC (UHSAS) and LASIC (Cloudnet, SMPS) share
-one page. Builds are found as in cloudnet_lcl.sources() (quicklook CSV -> built .nc), parked ones included.
-The MAIN build of a page is the first by quality (robust > moderate > slope only > low > parked), then most hours.
+one page; SAME_PLACE joins co-located stations (Kenttarova with Pallas, Zeppelin with Ny-Alesund), and the ground
+in-situ build there is drawn as the reference. Builds are found as in cloudnet_lcl.sources() (quicklook CSV -> built .nc), parked ones included.
+The MAIN build of a page is the remote-sensing build first by quality (robust > moderate > slope only > low > parked), then most hours.
 
 Screens as in the synthesis quicklooks: cloud_frac >= 0.5, cloud base <= 2000 m, cloud top <= 3000 m, and for
 NDROP builds, Nd error/Nd <= 0.5 (as in every NDROP synthesis quicklook).
@@ -47,8 +48,14 @@ QUAL_ORDER = ["robust", "moderate", "slope only", "Nd unverified", "low", "parke
 COLS = ["k", "tab:orange", "tab:green", "tab:purple", "tab:brown"]
 
 
+# sources at the same place share a page (Kenttarova Cloudnet sits at the Pallas station; Zeppelin at Ny-Alesund)
+SAME_PLACE = {"Kenttarova": "Pallas", "Zeppelin": "Ny-Alesund"}
+METHODS = ("Cloudnet", "Ground NDROP", "Ground in situ")   # in situ only as a reference on a remote-sensing page
+
+
 def site_of(label):
-    return label.split(" (")[0].strip()
+    s = label.split(" (")[0].strip()
+    return SAME_PLACE.get(s, s)
 
 
 def screens(src):
@@ -109,7 +116,7 @@ def sources_by_site(only):
         if skipped(p) or "_lwpqc" in p:
             continue
         src = next((s for s in SOURCES if re.search(s[0], p)), None)
-        if src is None or src[3] not in ("Cloudnet", "Ground NDROP") or src[1] in seen:
+        if src is None or src[3] not in METHODS or src[1] in seen:
             continue
         nc = built_file(p)
         if nc is None:
@@ -117,6 +124,7 @@ def sources_by_site(only):
         seen.add(src[1])
         by.setdefault(site_of(src[1]), []).append(dict(label=src[1], regime=src[2], method=src[3], quality=src[4],
                                                        nc=nc, csv=p))
+    by = {k: v for k, v in by.items() if any(s["method"] != "Ground in situ" for s in v)}   # remote-sensing pages only
     if only:
         want = {x.lower() for x in only}
         by = {k: v for k, v in by.items() if k.lower() in want}
@@ -142,7 +150,8 @@ def review_site(site, srcs, a, comments):
         loaded.append((s, d))
     if not loaded:
         return None, []
-    loaded.sort(key=lambda sd: (QUAL_ORDER.index(sd[0]["quality"]) if sd[0]["quality"] in QUAL_ORDER else 9,
+    loaded.sort(key=lambda sd: (sd[0]["method"] == "Ground in situ",          # the remote-sensing build is reviewed
+                                QUAL_ORDER.index(sd[0]["quality"]) if sd[0]["quality"] in QUAL_ORDER else 9,
                                 -sd[1]["m"].sum()))
     s0, d0 = loaded[0]
     m0 = d0["m"]
@@ -168,7 +177,9 @@ def review_site(site, srcs, a, comments):
     for k, (s, d) in enumerate(loaded):
         tab, dd = (tab0, dd0) if k == 0 else profile(d, d["m"])
         lab = f"{s['label']} [{s['quality']}], {int(d['m'].sum())} h"
-        kw = dict(color=COLS[k % len(COLS)], lw=2.0 if k == 0 else 1.2, ls="-" if k == 0 else "--", label=lab)
+        insitu = s["method"] == "Ground in situ"
+        kw = dict(color="tab:blue" if insitu else COLS[k % len(COLS)], lw=2.0 if k == 0 or insitu else 1.2,
+                  ls="-" if k == 0 else (":" if insitu else "--"), label=lab + (" — in-situ reference" if insitu else ""))
         ax_s.plot(diam, tab.S, **kw)
         ax_r.plot(diam, tab.r, **kw)
         ax_d.plot(diam, tab.delta_dex, **kw)
@@ -310,7 +321,7 @@ def review_site(site, srcs, a, comments):
            f"S(100 nm) {r0['S100']:.2f} [{ci100[0]:.2f}, {ci100[1]:.2f}]",
            f"D_Δ {dd0:.0f} nm [{dd_lo:.0f}, {dd_hi:.0f}]" if np.isfinite(dd0) else "D_Δ: no crossing",
            f"median Nd {r0['Nd_median']:.0f}, N100 {r0['N100_median']:.0f} cm⁻³",
-           f"aerosol: {d0['attrs'].get('pnsd_range_nm', d0['attrs'].get('psd_range_nm', '?'))} nm",
+           f"aerosol: N(>D) defined from {_dmin(d0):.0f} nm",
            "", "SOURCES note: " + (comments.get(s0["label"]) or "(none)")]
     for s, d in loaded[1:]:
         txt.append(f"also: {s['label']} [{s['quality']}]" + (f" – {comments[s['label']]}" if comments.get(s["label"]) else ""))
@@ -319,6 +330,11 @@ def review_site(site, srcs, a, comments):
                 transform=ax_txt.transAxes)
     fig.suptitle(f"{site}: susceptibility profile and its basis", fontsize=13, x=0.06, y=0.95, ha="left")
     return fig, rows
+
+
+def _dmin(d):
+    ok = np.isfinite(d["ccn_all"][d["m"]]).mean(axis=0) > 0.5
+    return float(d["diam"][ok].min()) if ok.any() else np.nan
 
 
 def _wrap(s, n):
