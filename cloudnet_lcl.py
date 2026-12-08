@@ -234,6 +234,8 @@ def main():
     ap.add_argument("--extra", nargs="*", default=[], help="further Cloudnet builds not yet in plot_s_at_ddelta.SOURCES")
     ap.add_argument("--min-cf", type=float, default=0.5)
     ap.add_argument("--refresh", action="store_true", help="recompute every cached hourly LCL table")
+    ap.add_argument("--min-hours-draw", type=int, default=100,
+                    help="sites with fewer hours are listed under the legend and in the table, not drawn")
     ap.add_argument("--out", default="figures/cloud_heights/decoupling_all_sites.png")
     a = ap.parse_args()
     srcs = sources([x for x in a.extra if os.path.exists(x)])
@@ -282,17 +284,20 @@ def main():
     os.makedirs("results/cloud_heights", exist_ok=True)
     pd.DataFrame(rows).sort_values(["regime", "pct_coupled"]).to_csv(
         "results/cloud_heights/decoupling_all_sites.csv", index=False, float_format="%.1f")
-    plot(data, a.out)
+    plot(data, a.out, min_draw=a.min_hours_draw)
     print(f"\nSaved results/cloud_heights/decoupling_all_sites.csv and {a.out}")
 
 
 def _label(r):
+    """'LASIC (UHSAS)' -> 'LASIC NDROP (UHSAS)', 'ENA (Cloudnet, SMPS)' -> 'ENA Cloudnet (SMPS)'."""
     method = "NDROP" if r["method"] == "Ground NDROP" else "Cloudnet"
-    site = re.sub(r"\s*\((Cloudnet|NDROP)[^)]*\)", "", r["site"]).strip()   # no "SGP (Cloudnet) (Cloudnet)"
-    return site, method
+    m = re.match(r"^(.*?)\s*\((.*)\)\s*$", r["site"])
+    name, inner = (m.group(1), m.group(2)) if m else (r["site"], "")
+    inner = ", ".join(x.strip() for x in inner.split(",") if x.strip() and x.strip() not in ("Cloudnet", "NDROP"))
+    return f"{name} {method}" + (f" ({inner})" if inner else ""), method
 
 
-def plot(data, out, lo=-1000, hi=3000, width=50):
+def plot(data, out, lo=-1000, hi=3000, width=50, min_draw=100):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -305,6 +310,8 @@ def plot(data, out, lo=-1000, hi=3000, width=50):
     bins = np.arange(lo, hi + width, width)
     for ax, reg in zip(axs[:, 0], regs):
         dd = sorted([d for d in data if d[0]["regime"] == reg], key=lambda d: -d[0]["pct_coupled"])
+        few = [d for d in dd if d[0]["hours"] < min_draw]       # too few hours to read as a distribution
+        dd = [d for d in dd if d[0]["hours"] >= min_draw]
         cols = plt.cm.tab10.colors if len(dd) <= 10 else plt.cm.tab20.colors
         for (r, dz), col in zip(dd, cols):
             site, method = _label(r)
@@ -313,12 +320,16 @@ def plot(data, out, lo=-1000, hi=3000, width=50):
             ax.hist(dz[(dz >= lo) & (dz <= hi)], bins=bins, histtype="step", lw=1.4,
                     ls="-" if method == "NDROP" else "--", color=col,
                     weights=np.full(int(((dz >= lo) & (dz <= hi)).sum()), 1.0 / (len(dz) * width)),
-                    label=f"{site} ({method}): {r['pct_coupled']:.0f}% coupled, {r['hours']} h"
+                    label=f"{site}: {r['pct_coupled']:.0f}% coupled, {r['hours']} h"
                           + (f", {out_pct:.0f}% off axis" if out_pct >= 0.5 else ""))
         ax.axvline(COUPLED_DZ, color="k", ls=":", lw=1)
         ax.set_ylabel("density, m$^{-1}$")
         ax.set_title(reg, loc="left", fontsize=9)
         ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), ncols=1, handlelength=2.2)
+        if few:
+            ax.text(1.02, 0.0, f"not drawn (< {min_draw} h):\n  " + "\n  ".join(
+                f"{_label(r)[0]} {r['pct_coupled']:.0f}% coupled, {r['hours']} h" for r, _ in few),
+                transform=ax.transAxes, fontsize=7, color="0.4", va="bottom", ha="left")
     axs[-1, 0].set_xlabel("cloud base − surface LCL, m   (solid: NDROP with ARM met; dashed: Cloudnet with model LCL; "
                           f"dotted: {COUPLED_DZ:.0f} m)")
     axs[-1, 0].set_xlim(lo, hi)
