@@ -80,9 +80,22 @@ SOURCES = [
     (r"/bucharest_cloudnet", "Bucharest", "Continental", "Cloudnet", "moderate"),
     (r"/melpitz_cloudnet", "Melpitz", "Continental", "Cloudnet", "moderate"),
     (r"/leipzig_cloudnet_quicklook", "Leipzig", "Continental", "Cloudnet", "moderate"),     # TROPOS urban-background TDMPS (EBAS DE0055B), 695 h
+    (r"/chilbolton_cloudnet_gen_quicklook", "Chilbolton", "Continental", "Cloudnet", "moderate"),   # portal + generated der 2006-10; EBAS GB0036R SMPS (Harwell, 49 km); 572 h, S and D_Delta stable over cloud_frac 0.3-0.9
+    (r"/lindenberg_cloudnet_quicklook", "Lindenberg", "Continental", "Cloudnet", "moderate"),   # EBAS DE0044R (Melpitz, 111 km); 1427 h, stable over cloud_frac
+    (r"/juelich_cloudnet_quicklook", "Juelich", "Continental", "Cloudnet", "low"),   # EBAS BE0007R (Vielsalm, 73 km); S flips sign with cloud_frac (+0.41 at 0.5, -0.28 at 0.8), D_Delta stable 112-121 nm
+    (r"/munich_cloudnet_quicklook", "Munich", "Continental", "Cloudnet", "low"),     # EBAS DE0043G (Hohenpeissenberg, 57 km, hilltop +447 m: partly above the boundary layer); 720 h
 ]
 SKIP = [r"pilot_", r"_median", r"_orig", r"_sza\d", r"/ena_2023_", r"pnsd_",
         r"_gen_quicklook"]   # builds with generated der (cloudnet_gen_der.py) are used only once SOURCES names them
+
+
+def skipped(p, extra=()):
+    """True if a quicklook path is left out: SKIP patterns, except a generated-der build that SOURCES names."""
+    if any(re.search(s, p) for s in extra):
+        return True
+    src = next((s for s in SOURCES if re.search(s[0], p)), None)
+    return not (src is not None and "_gen" in src[0]) and any(re.search(s, p) for s in SKIP)
+
 REG_COL = {"Marine": "#1f77b4", "Marine CAO": "#17becf", "Boreal": "#2ca02c", "Arctic": "#9467bd", "Continental": "#d62728"}
 MK = {"Ground NDROP": "o", "Ground in situ": "s", "Cloudnet": "^", "Aircraft": "D", "Ship in situ": "P"}
 LABEL_OFF = {"Puijo": (-6, 6), "GoAmazon": (6, 6), "LASIC (SMPS)": (-6, -12), "Zeppelin": (6, 4), "Melpitz": (-6, -12),
@@ -143,7 +156,7 @@ def main():
     rows, seen, unmatched, srows, sseen = [], set(), [], [], set()
     for csv in sorted(glob.glob("results/**/*_quicklook.csv", recursive=True)):
         p = csv.replace("\\", "/")
-        if any(re.search(s, p) for s in SKIP + a.exclude):
+        if skipped(p, a.exclude):
             continue
         src = next((s for s in SOURCES if re.search(s[0], p)), None)
         if src is None:

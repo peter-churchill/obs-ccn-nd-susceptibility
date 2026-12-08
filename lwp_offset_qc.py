@@ -44,7 +44,7 @@ import pandas as pd
 import xarray as xr
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from plot_s_at_ddelta import SOURCES, SKIP  # noqa: E402
+from plot_s_at_ddelta import SOURCES, SKIP, skipped  # noqa: E402
 
 NUM = r"(-?[\d.]+|nan)"
 CLEAR_CLASSES = (0, 8, 9, 10)          # classification: clear sky, aerosols, insects, aerosols & insects
@@ -61,7 +61,7 @@ def cloudnet_sources():
     out, seen = [], set()
     for csv in sorted(glob.glob("results/**/*_quicklook.csv", recursive=True)):
         p = csv.replace("\\", "/")
-        if any(re.search(s, p) for s in SKIP) or "_lwpqc" in p:
+        if skipped(p) or "_lwpqc" in p:
             continue
         src = next((s for s in SOURCES if re.search(s[0], p)), None)
         if src is None or src[3] != "Cloudnet" or src[1] in seen:

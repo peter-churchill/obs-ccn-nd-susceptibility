@@ -24,7 +24,7 @@ import pandas as pd
 import xarray as xr
 
 import arm_ena_nd_pnsd as ae
-from plot_s_at_ddelta import SOURCES, SKIP
+from plot_s_at_ddelta import SOURCES, SKIP, skipped
 
 RESULTS = "results"
 OUT = "results/source_ntot.csv"
@@ -73,7 +73,7 @@ def screen_options(csv, method):
 rows, seen = [], set()
 for csv in sorted(glob.glob(f"{RESULTS}/**/*_quicklook.csv", recursive=True)):
     p = csv.replace("\\", "/")
-    if any(re.search(s, p) for s in SKIP):
+    if skipped(p):
         continue
     src = next((s for s in SOURCES if re.search(s[0], p)), None)
     if src is None or src[1] in seen:

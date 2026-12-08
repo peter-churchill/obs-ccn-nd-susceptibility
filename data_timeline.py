@@ -27,7 +27,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-from plot_s_at_ddelta import SOURCES, SKIP, REG_COL
+from plot_s_at_ddelta import SOURCES, SKIP, skipped, REG_COL
 
 REG_ORDER = ["Arctic", "Boreal", "Marine CAO", "Marine", "Continental"]
 VAR_COL = {"CDNC": "#08425a", "PNSD": "#6a4fa3"}          # EBAS-like dark teal, and purple
@@ -136,7 +136,7 @@ def main():
     rows, seen = [], set()
     for csv in sorted(glob.glob("results/**/*_quicklook.csv", recursive=True)):
         p = csv.replace("\\", "/")
-        if any(re.search(s, p) for s in SKIP):
+        if skipped(p):
             continue
         src = next((s for s in SOURCES if re.search(s[0], p)), None)
         if src is None or src[1] in seen or (a.no_parked and src[4] == "parked"):
