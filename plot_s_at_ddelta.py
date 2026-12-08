@@ -50,13 +50,13 @@ SOURCES = [
     (r"/goamazon_aircraft_fims_quicklook", "GoAmazon", "Continental", "Aircraft", "moderate"),   # FIMS 16-400 nm (PCASP starts at 95 nm: S(100) at its edge; UHSAS reads 0.25x the other probes)
     (r"/ena_cloudnet_smps_quicklook", "ENA (Cloudnet, SMPS)", "Marine", "Cloudnet", "parked"),    # excluded: 2026 Nd/N100 swings 0.3-4.9 month to month at the same aerosol, no NDROP after Jul 2025 to check; ENA via NDROP
     (r"/sgp_cloudnet_quicklook", "SGP (Cloudnet)", "Continental", "Cloudnet", "parked"),        # addendum (site review 2026-12-08): S(D >= 100 nm) matches NDROP, but Nd ~6x NDROP (Nd > N_total in 38% of hours) puts D_Delta far too low
-    (r"/ena_stitched_no2025_quicklook", "ENA", "Marine", "Ground NDROP", "moderate"),   # SMPS where available, else UHSAS x overlap ratio(D) (aerosol_overlap.py: r 0.95 at 100 nm, same S on shared hours); 2025 dropped (Nd/N100 0.18 vs 0.27-0.60, NDROP inputs MWRRET 1.46 / ARSCL 1.7); 771 h
+    (r"/ena_stitched_no2025_quicklook", "ENA", "Marine", "Ground NDROP", "robust"),   # site review: S 0.43-0.51 over 50-200 nm, r ~0.8, D_Delta 171-184 nm across all variants; SMPS where available, else UHSAS x overlap ratio(D) (aerosol_overlap.py: r 0.95 at 100 nm, same S on shared hours); 2025 dropped (Nd/N100 0.18 vs 0.27-0.60, NDROP inputs MWRRET 1.46 / ARSCL 1.7); 771 h
     (r"/ena_2014_2023_uhsas_relerr_quicklook", "ENA (UHSAS)", "Marine", "Ground NDROP", "parked"),   # part of the stitched ENA entry
     (r"/ena_2022_2026_smps_relerr_quicklook", "ENA (SMPS 2022-26)", "Marine", "Ground NDROP", "parked"),   # part of the stitched ENA entry; alone 231 h, S(D) changes sign above 150 nm, driven by 2025
     (r"/sgp_2016_2025_smps_relerr_quicklook", "SGP", "Continental", "Ground NDROP", "robust"),   # site review 2026-12-08: D_Delta 182-199 nm across cloud-fraction, year and regime variants; S weak (<= 0.2), rises with D and with stricter cloud fraction
-    (r"/lasic_2016_2017_smps_quicklook", "LASIC (SMPS)", "Marine", "Ground NDROP", "slope only"),
+    (r"/lasic_2016_2017_smps_quicklook", "LASIC (SMPS)", "Marine", "Ground NDROP", "robust"),   # site review: S(D) stable across cloud fraction, year and coupling, SMPS and UHSAS agree, r > 0.93; D_Delta poorly defined (offset within +-0.1 dex over 30-110 nm, 34-87 nm across variants) and Nd > N_total in 28% of hours in both seasons (not smoke-season specific)
     (r"/lasic_2016_2017_uhsas_quicklook", "LASIC (UHSAS)", "Marine", "Ground NDROP", "parked"),   # agrees with the SMPS build; SMPS kept
-    (r"/epc_2023_2024_smps_relerr_quicklook", "EPCAPE pier", "Marine", "Ground NDROP", "moderate"),
+    (r"/epc_2023_2024_smps_relerr_quicklook", "EPCAPE pier", "Marine", "Ground NDROP", "robust"),   # site review: r > 0.9 above 60 nm, S ~1.0 over 80-180 nm, cf threshold matters only below 50 nm; D_Delta 157 [142,173] nm; cleanest closure (Nd/N100 0.72, Nd > N_total 2%); 79% coupled, decoupled hours (53 h) give lower S; short record (78 days, mostly Mar-Sep 2023), hence wide CI
     (r"/epcape_soledad_hourly_quicklook", "EPCAPE Mt Soledad", "Marine", "Ground in situ", "low"),
     (r"/puijo", "Puijo", "Boreal", "Ground in situ", "robust"),
     (r"/pallas", "Pallas", "Boreal", "Ground in situ", "robust"),

@@ -219,8 +219,9 @@ def review_site(site, srcs, a, comments):
     years = pd.Series(t0[m0].year).value_counts()
     ycols = plt.cm.viridis(np.linspace(0, 0.95, max(len(years), 1)))
     for yr, c in zip(sorted(years.index), ycols):
-        if years[yr] >= 30 and len(years) > 1:
-            variants.append((ax_yr, f"without {yr} ({years[yr]} h)", m0 & (t0.year != yr), c))
+        mk = m0 & (t0.year != yr)                                          # drop one year, keep the rest
+        if len(years) > 1 and mk.sum() >= 30:
+            variants.append((ax_yr, f"without {yr} ({mk.sum()} h left)", mk, c))
     if d0["dz"] is not None and np.isfinite(d0["dz"]).any():
         for lab, sel, c in (("coupled", d0["dz"] <= COUPLED_DZ, "tab:green"), ("decoupled", d0["dz"] > COUPLED_DZ, "tab:red")):
             mk = m0 & sel
