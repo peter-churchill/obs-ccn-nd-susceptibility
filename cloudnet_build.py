@@ -138,8 +138,12 @@ def read_ebas_psd(paths, cut_nm):
             a = ds[name].transpose("time", dim).values.astype(float)
             d = ds[dim].values.astype(float)
             t = pd.DatetimeIndex(ds["time"].values).floor("h")
-        good = np.isfinite(a).mean(axis=0) >= 0.5          # bins valid in >= half the hours
-        a, d = a[:, good], d[good]
+        rows = np.isfinite(a).any(axis=1)                   # hours with any data (long EBAS files are mostly gaps)
+        good = (np.isfinite(a[rows]).mean(axis=0) >= 0.5) if rows.any() else np.zeros(len(d), bool)
+        if good.sum() < 2:                                  # bins valid in >= half the measured hours
+            print(f"skip {os.path.basename(p)}: no size bin valid in half of its {int(rows.sum())} measured hours")
+            continue
+        a, d, t = a[rows][:, good], d[good], t[rows]
         dmin, dmax = min(dmin, d.min()), max(dmax, d.max())
         ccn = cumulative_above(a, d, cut_nm, None)
         frames.append(pd.DataFrame(ccn, index=t))
