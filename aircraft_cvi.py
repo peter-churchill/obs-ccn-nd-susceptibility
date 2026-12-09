@@ -127,7 +127,10 @@ class CVIPairing:
             sys.exit("No raw FIMS folder (<site>aaffimsF1.b1) next to --aerosol-dir; give --fims-dir.")
         self.a = a
         st = read_state(cvi_dir, merged_dir)
-        F, _, self.dnm = read_aerosol(fims_dir, cloud=None, form=a.aerosol_form)     # unheated seconds only
+        # raw FIMS b1 stores dN/dlogDp under the plain name "Number concentration" (checked at ACE-ENA: per-bin
+        # reading gave 25 residuals per droplet and N(>100 nm) 1322 cm-3; dN/dlogDp gives 1.6 and 81)
+        form = "dndlogdp" if a.aerosol_form == "auto" else a.aerosol_form
+        F, _, self.dnm = read_aerosol(fims_dir, cloud=None, form=form)     # unheated seconds only
         F.index = F.index.floor("s")
         F = F[~F.index.duplicated()]
 
