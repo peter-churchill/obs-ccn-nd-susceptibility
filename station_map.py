@@ -59,8 +59,9 @@ AIRCRAFT_FALLBACK = {
 }
 HOLLOW = ("low", "slope only", "parked")
 # where a cluster's label goes (key: any name in the cluster); default right. Tweak here if labels collide.
-LABEL_POS = {"ENA": "below", "LASIC": "left", "Cabauw": "left", "EPCAPE pier": "left", "CSET": "left",
-             "SGP": "below", "NAAMES": "above", "ACTIVATE winter": "below", "AO2018 fog": "left"}
+LABEL_POS = {"ENA": "below", "LASIC": "left", "Cabauw": "above", "Chilbolton": "left", "Juelich": "below",
+             "EPCAPE pier": "left", "CSET": "left", "SGP": "below", "NAAMES": "above", "ACTIVATE": "right",
+             "AO2018 fog": "left"}
 # zoom panels: title, (lon0, lon1, lat0, lat1), projection centre (lon, lat); sources inside are labelled there,
 # not on the world map
 REGIONS = [("North America", (-156, -62, 18, 74), (-110, 45)), ("Europe", (-14, 36, 35, 81), (11, 55))]
