@@ -298,7 +298,10 @@ def stage_compare(a):
     print("\nmedian Nd / N100 by year\n" + yy.to_string())
     s.to_csv(os.path.join(a.out, f"{a.site}_variants.csv"))
 
-    _figure(a, q, hrs, n100, s, yy)
+    if s.hours.max() >= 20:
+        _figure(a, q, hrs, n100, s, yy)
+    else:
+        print("too few matched hours for the figure")
     if a.write_builds:
         for v in VARIANTS[1:]:
             hv = hrs[v].reindex(bt)
