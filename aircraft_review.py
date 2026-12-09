@@ -7,7 +7,8 @@
 
 A campaign is the first word of the SOURCES label (ACTIVATE winter and ACTIVATE summer share a page). Builds in
 results/aircraft whose quicklook is not in SOURCES (other probes, separation tests) are added as "unlisted"
-variants of their campaign, so a page shows the instrument check too. The MAIN build is the first by quality, then
+variants of their campaign, so a page shows the instrument check too (*_median builds only with --with-median:
+the median of sparse 1-Hz probe counts collapses, so the mean is the synthesis choice). The MAIN build is the first by quality, then
 most passes. At most 5 builds are drawn; every build is in the summary table.
 
 Each row of an aircraft build is one in-cloud pass (Nd near cloud base) paired with below-cloud aerosol; the CI
@@ -66,7 +67,7 @@ def load(src):
     return d if d["m"].sum() >= MIN_PASSES else None
 
 
-def sources_by_campaign(only):
+def sources_by_campaign(only, with_median=False):
     listed, by, seen = {}, {}, set()
     csvs = sorted(glob.glob("results/**/*_quicklook.csv", recursive=True))
     for csv in csvs:
@@ -84,6 +85,8 @@ def sources_by_campaign(only):
     for csv in csvs:                                             # unlisted builds of the same campaigns
         p = csv.replace("\\", "/")
         if "/aircraft/" not in p or p in listed or "_lwpqc" in p:
+            continue
+        if p.endswith("_median_quicklook.csv") and not with_median:     # aerosol-median builds (sparse 1-Hz probes)
             continue
         stem = os.path.basename(p)[:-len("_quicklook.csv")]
         tok = stem.split("_")[0].lower()
@@ -298,10 +301,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--campaigns", nargs="*", default=None)
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--with-median", action="store_true", help="also the *_median builds (median below-cloud aerosol)")
     ap.add_argument("--n-boot", type=int, default=200)
     ap.add_argument("--out-dir", default="figures/aircraft_review")
     a = ap.parse_args()
-    by = sources_by_campaign(a.campaigns)
+    by = sources_by_campaign(a.campaigns, a.with_median)
     if a.list:
         for camp, srcs in sorted(by.items()):
             print(camp)
