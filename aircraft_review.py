@@ -56,6 +56,14 @@ def campaign_of(label):
     return label.split(" (")[0].split()[0]
 
 
+def rank(src):
+    """Main builds by quality; among unlisted variants the co-location rebuilds (aircraft_colocate.py) come first."""
+    q = QUAL_ORDER.index(src["quality"]) if src["quality"] in QUAL_ORDER else 9
+    if src["quality"] == "unlisted" and "coloc" in src["label"]:
+        q -= 0.5
+    return q
+
+
 def screens(nc):
     return SimpleNamespace(max_rel_err=None, min_lwp=None, max_cloud_base=None, max_cloud_top=None, max_sza=None,
                            coupled_only=False, dz_coupled=150.0, file=nc, latlon=None)
@@ -129,8 +137,7 @@ def review_campaign(camp, srcs, a, comments):
         loaded.append((s, d))
     if not loaded:
         return None, []
-    loaded.sort(key=lambda sd: (QUAL_ORDER.index(sd[0]["quality"]) if sd[0]["quality"] in QUAL_ORDER else 9,
-                                -sd[1]["m"].sum()))
+    loaded.sort(key=lambda sd: (rank(sd[0]), -sd[1]["m"].sum()))
     s0, d0 = loaded[0]
     m0, diam = d0["m"], d0["diam"]
     t0 = pd.DatetimeIndex(d0["times"])
@@ -425,6 +432,8 @@ def psd_panels(ax, axb, loaded, dd0, plt, fig):
     cb.ax.tick_params(labelsize=6)
     from matplotlib.ticker import FixedLocator as _FL, NullFormatter as _NF, ScalarFormatter as _SF
     tk = [v for v in (5, 10, 20, 50, 100, 200, 500, 1000, 2000) if norm.vmin <= v <= norm.vmax]
+    if len(tk) < 2:                                      # narrow Nd range: label the ends and the middle
+        tk = sorted({round(v, -1) or round(v) for v in np.geomspace(norm.vmin, norm.vmax, 3)})
     cb.ax.xaxis.set_major_locator(_FL(tk))
     cb.ax.xaxis.set_major_formatter(_SF())
     cb.ax.xaxis.set_minor_formatter(_NF())
