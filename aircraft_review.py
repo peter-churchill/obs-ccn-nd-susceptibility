@@ -22,6 +22,8 @@ Page layout
          (d) aerosol near the pass (|dt| <= 10 min and <= 20 km) vs farther; low vs high sigma_w where met exists
   Row 3  (e) passes per flight  (f) log10(Nd/N100) with the share of passes where Nd > N_total
          (g) distance between pass and aerosol  (h) summary numbers and the SOURCES note
+  Row 4  (i) the below-cloud dN/dlogDp of every pass of the main build, coloured by that pass's Nd, with the median
+         (j) the median dN/dlogDp of each build (probe check), interquartile range of the main build shaded
 Writes figures/aircraft_review/<campaign>.png, all_campaigns.pdf and results/aircraft_review/summary.csv.
 """
 import argparse
@@ -62,7 +64,9 @@ def load(src):
         d = dict(diam=ds["diameter"].values, ccn_all=ds["CCN"].values, y_all=ds["CDNC"].values,
                  times=pd.DatetimeIndex(ds.time.values).values, notes=notes, attrs=dict(ds.attrs),
                  ntot=g("N_tot"), above=g("above_base"), aer_dt=g("aer_dt_s"), aer_km=g("aer_dist_km"),
-                 sigw=g("sigma_w"), lwc=g("LWC"))
+                 sigw=g("sigma_w"), lwc=g("LWC"),
+                 psd=ds["dNdlogDp"].values.astype(float) if "dNdlogDp" in ds else None,
+                 psd_d=ds["aerosol_diameter"].values.astype(float) if "aerosol_diameter" in ds else None)
     d["m"] = base & np.isfinite(d["y_all"]) & (d["y_all"] > 0)
     return d if d["m"].sum() >= MIN_PASSES else None
 
@@ -132,11 +136,12 @@ def review_campaign(camp, srcs, a, comments):
     ci = np.array([_ci(sb[:, i]) for i in range(len(diam))])
     dd_lo, dd_hi = _ci(db)
 
-    fig = plt.figure(figsize=(14, 10.5))
-    gs = fig.add_gridspec(3, 4, height_ratios=[1.15, 1, 1], hspace=0.45, wspace=0.32)
+    fig = plt.figure(figsize=(14, 14))
+    gs = fig.add_gridspec(4, 4, height_ratios=[1.15, 1, 1, 1.1], hspace=0.45, wspace=0.32)
     ax_s, ax_r, ax_d = fig.add_subplot(gs[0, 0:2]), fig.add_subplot(gs[0, 2]), fig.add_subplot(gs[0, 3])
     ax_ab, ax_yr, ax_dv, ax_ae = (fig.add_subplot(gs[1, i]) for i in range(4))
     ax_fl, ax_rat, ax_km, ax_txt = (fig.add_subplot(gs[2, i]) for i in range(4))
+    ax_psd, ax_psdb = fig.add_subplot(gs[3, 0:2]), fig.add_subplot(gs[3, 2:4])
     xaxes = [ax_s, ax_r, ax_d, ax_ab, ax_yr, ax_dv, ax_ae]
 
     # ---- row 1
@@ -279,6 +284,9 @@ def review_campaign(camp, srcs, a, comments):
     else:
         ax_km.text(0.5, 0.5, "not in the build", transform=ax_km.transAxes, ha="center", color="0.5")
 
+    # ---- row 4: the aerosol behind each pass
+    psd_panels(ax_psd, ax_psdb, loaded, dd0, plt, fig)
+
     r0 = rows[0]
     txt = [f"MAIN: {s0['label']}  [{s0['quality']}]",
            f"{r0['passes']} passes on {r0['flights']} flights, {r0['first']} – {r0['last']}",
@@ -295,6 +303,63 @@ def review_campaign(camp, srcs, a, comments):
                 transform=ax_txt.transAxes)
     fig.suptitle(f"{camp}: susceptibility profile and its basis (aircraft)", fontsize=13, x=0.06, y=0.95, ha="left")
     return fig, rows
+
+
+def psd_panels(ax, axb, loaded, dd0, plt, fig):
+    """(i) every pass's below-cloud dN/dlogDp coloured by its Nd; (j) median spectrum per build."""
+    from matplotlib.colors import LogNorm
+    s0, d0 = loaded[0]
+    if d0["psd"] is None or d0["psd_d"] is None:
+        for a_ in (ax, axb):
+            a_.text(0.5, 0.5, "no dNdlogDp in the build", transform=a_.transAxes, ha="center", color="0.5")
+        return
+    P, D, nd = d0["psd"][d0["m"]], d0["psd_d"], d0["y_all"][d0["m"]]
+    ok = np.isfinite(P).any(axis=1) & (nd > 0)
+    P, nd = P[ok], nd[ok]
+    norm = LogNorm(vmin=max(np.nanpercentile(nd, 2), 1), vmax=np.nanpercentile(nd, 98))
+    cmap = plt.cm.viridis
+    order = np.argsort(nd)
+    for i in order:
+        ax.plot(D, np.where(P[i] > 0, P[i], np.nan), color=cmap(norm(nd[i])), lw=0.5, alpha=0.35)
+    med = np.nanmedian(np.where(P > 0, P, np.nan), axis=0)
+    ax.plot(D, med, color="k", lw=2, label=f"median of {len(P)} passes")
+    sm = plt.cm.ScalarMappable(norm=norm, cmap=cmap)
+    cax = ax.inset_axes([0.62, 0.9, 0.34, 0.035])
+    cb = fig.colorbar(sm, cax=cax, orientation="horizontal")
+    cb.set_label("pass Nd, cm⁻³", fontsize=7, labelpad=1)
+    cb.ax.tick_params(labelsize=6)
+    from matplotlib.ticker import FixedLocator as _FL, NullFormatter as _NF, ScalarFormatter as _SF
+    tk = [v for v in (5, 10, 20, 50, 100, 200, 500, 1000, 2000) if norm.vmin <= v <= norm.vmax]
+    cb.ax.xaxis.set_major_locator(_FL(tk))
+    cb.ax.xaxis.set_major_formatter(_SF())
+    cb.ax.xaxis.set_minor_formatter(_NF())
+    ax.set_title(f"i  below-cloud dN/dlogDp of every pass, {s0['label']} (colour = its Nd)", loc="left", fontsize=9)
+    for k, (s, d) in enumerate(loaded[:len(COLS)]):
+        if d["psd"] is None or d["psd_d"] is None:
+            continue
+        Q = np.where(d["psd"][d["m"]] > 0, d["psd"][d["m"]], np.nan)
+        if not np.isfinite(Q).any():
+            continue
+        axb.plot(d["psd_d"], np.nanmedian(Q, axis=0), color=COLS[k], lw=2.0 if k == 0 else 1.1,
+                 ls="-" if k == 0 else "--", label=f"{s['label']} ({int(d['m'].sum())})")
+        if k == 0:
+            axb.fill_between(d["psd_d"], np.nanpercentile(Q, 25, axis=0), np.nanpercentile(Q, 75, axis=0),
+                             color="0.85", lw=0, label="main build, interquartile range")
+    axb.set_title("j  median below-cloud dN/dlogDp per build", loc="left", fontsize=9)
+    from matplotlib.ticker import FixedLocator, NullFormatter, ScalarFormatter
+    for a_ in (ax, axb):
+        a_.set_xscale("log")
+        a_.set_yscale("log")
+        a_.xaxis.set_major_locator(FixedLocator([10, 20, 50, 100, 200, 500, 1000, 2000]))
+        a_.xaxis.set_major_formatter(ScalarFormatter())
+        a_.xaxis.set_minor_formatter(NullFormatter())
+        a_.set_xlabel("aerosol diameter, nm")
+        a_.set_ylabel("dN/dlogDp, cm⁻³")
+        lo, hi = np.nanpercentile(np.where(P > 0, P, np.nan), [1, 99.5])
+        a_.set_ylim(max(lo, 1e-2), hi * 2)
+        if np.isfinite(dd0):
+            a_.axvline(dd0, color="tab:blue", lw=0.9, ls=":", label=f"D_Δ {dd0:.0f} nm")
+        a_.legend(fontsize=6.5, frameon=False, loc="lower left")
 
 
 def main():
