@@ -48,8 +48,8 @@ SOURCES = [
     (r"/hi-scale_aircraft_mergedaerosolsd_quicklook", "HI-SCALE", "Continental", "Aircraft", "robust"),
     (r"/cacti_aircraft_mergedaerosolsd_quicklook", "CACTI", "Continental", "Aircraft", "robust"),
     (r"/goamazon_aircraft_fims_quicklook", "GoAmazon", "Continental", "Aircraft", "moderate"),   # FIMS 16-400 nm (PCASP starts at 95 nm: S(100) at its edge; UHSAS reads 0.25x the other probes)
-    (r"/ena_cloudnet_smps_quicklook", "ENA (Cloudnet, SMPS)", "Marine", "Cloudnet", "parked"),    # excluded: 2026 Nd/N100 swings 0.3-4.9 month to month at the same aerosol, no NDROP after Jul 2025 to check; ENA via NDROP
-    (r"/sgp_cloudnet_quicklook", "SGP (Cloudnet)", "Continental", "Cloudnet", "parked"),        # addendum (site review 2026-12-08): S(D >= 100 nm) matches NDROP, but Nd ~6x NDROP (Nd > N_total in 38% of hours) puts D_Delta far too low
+    (r"/arm-graciosa_nddiag_corrected_quicklook", "ENA (Cloudnet, SMPS)", "Marine", "Cloudnet", "parked"),    # excluded: 2026 Nd/N100 swings 0.3-4.9 month to month at the same aerosol, no NDROP after Jul 2025 to check; ENA via NDROP; Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
+    (r"/arm-sgp_nddiag_corrected_quicklook", "SGP (Cloudnet)", "Continental", "Cloudnet", "parked"),        # addendum (site review 2026-12-08): S(D >= 100 nm) matches NDROP, but Nd ~6x NDROP (Nd > N_total in 38% of hours) puts D_Delta far too low; Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
     (r"/ena_stitched_no2025_quicklook", "ENA", "Marine", "Ground NDROP", "robust"),   # site review: S 0.43-0.51 over 50-200 nm, r ~0.8, D_Delta 171-184 nm across all variants; SMPS where available, else UHSAS x overlap ratio(D) (aerosol_overlap.py: r 0.95 at 100 nm, same S on shared hours); 2025 dropped (Nd/N100 0.18 vs 0.27-0.60, NDROP inputs MWRRET 1.46 / ARSCL 1.7); 771 h
     (r"/ena_2014_2023_uhsas_relerr_quicklook", "ENA (UHSAS)", "Marine", "Ground NDROP", "parked"),   # part of the stitched ENA entry
     (r"/ena_2022_2026_smps_relerr_quicklook", "ENA (SMPS 2022-26)", "Marine", "Ground NDROP", "parked"),   # part of the stitched ENA entry; alone 231 h, S(D) changes sign above 150 nm, driven by 2025
@@ -63,28 +63,28 @@ SOURCES = [
     (r"/zeppelin_insitu", "Zeppelin", "Arctic", "Ground in situ", "robust"),   # Virtanen et al. 2025 file (synthesis entry)
     (r"/zeppelin_gcvi_residual_quicklook", "Zeppelin (GCVI residual)", "Arctic", "Ground in situ", "parked"),  # own build, Nd processing check
     (r"/zeppelin_gcvi_fm120_quicklook", "Zeppelin (FM-120)", "Arctic", "Ground in situ", "parked"),  # FM-120 misses droplets < 3.5 um
-    (r"/hyytiala_cloudnet_no2022_quicklook", "Hyytiala", "Boreal", "Cloudnet", "moderate"),   # 2022 dropped (Nd/N100 2.4 vs 0.7-0.8); generated 2014 der not used (Nd 2-4x high at the same N100)
-    (r"/kenttarova_cloudnet", "Kenttarova", "Boreal", "Cloudnet", "moderate"),
-    (r"/norunda_cloudnet_nofault_quicklook", "Norunda", "Boreal", "Cloudnet", "moderate"),    # May 2024-Jun 2025 dropped: between the two radar gaps Nd/N100 1.6-18 vs 0.2-0.6, Nd > N_total in 20-100% of hours/month (site_timeseries_qc.py)
-    (r"/mace-head_cloudnet_2008_2012_quicklook", "Mace Head", "Marine", "Cloudnet", "moderate"),   # der generated from categorize, 2008-12; the 2020-21 portal der has Nd ~4.7x too high for the same aerosol (same with our CloudnetPy: input data), excluded
-    (r"/maido_cloudnet", "Maido", "Marine", "Cloudnet", "low"),                    # mountain site; Nd > N_total in ~56% of hours
-    (r"/ny-alesund_cloudnet", "Ny-Alesund", "Arctic", "Cloudnet", "low"),          # Nd > N_total in 33-39% of hours
-    (r"/oliktok_cloudnet", "Oliktok", "Arctic", "Cloudnet", "low"),
+    (r"/hyytiala_nddiag_corrected_no2022_quicklook", "Hyytiala", "Boreal", "Cloudnet", "moderate"),   # 2022 dropped (Nd/N100 2.4 vs 0.7-0.8); generated 2014 der not used (Nd 2-4x high at the same N100); Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
+    (r"/kenttarova_cloudnet", "Kenttarova", "Boreal", "Cloudnet", "moderate"),   # no microwave radiometer: LWP (hence Nd) from the RPG-FMCW-94 passive channel; uncorrected build kept until the Kenttarova vs Pallas twin-inlet check
+    (r"/norunda_cloudnet_nofault_quicklook", "Norunda", "Boreal", "Cloudnet", "moderate"),    # May 2024-Jun 2025 dropped: between the two radar gaps Nd/N100 1.6-18 vs 0.2-0.6, Nd > N_total in 20-100% of hours/month (site_timeseries_qc.py); no microwave radiometer: LWP (hence Nd) from the RPG-FMCW-94 passive channel; uncorrected build kept until the Kenttarova vs Pallas twin-inlet check
+    (r"/mace-head_nddiag_corrected_quicklook", "Mace Head", "Marine", "Cloudnet", "moderate"),   # der generated from categorize, 2008-12; the 2020-21 portal der has Nd ~4.7x too high for the same aerosol (same with our CloudnetPy: input data), excluded; Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
+    (r"/maido_nddiag_corrected_quicklook", "Maido", "Marine", "Cloudnet", "low"),                    # mountain site; Nd > N_total in ~56% of hours; Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
+    (r"/ny-alesund_nddiag_corrected_quicklook", "Ny-Alesund", "Arctic", "Cloudnet", "low"),          # Nd > N_total in 33-39% of hours; Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
+    (r"/arm-oliktok_nddiag_corrected_quicklook", "Oliktok", "Arctic", "Cloudnet", "low"),   # Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
     (r"/mosaic_cloudnet_smps", "MOSAiC (Cloudnet, SMPS)", "Arctic", "Cloudnet", "low"),   # Nd > N_total in 22% of hours
-    (r"/andoya_cloudnet_quicklook", "Andoya (Cloudnet)", "Arctic", "Cloudnet", "low"),   # Nd > N_total in 95% of hours; generated 2020 der not used
-    (r"/bankhead_cloudnet_smps_quicklook", "Bankhead", "Continental", "Cloudnet", "low"),           # 98 h
+    (r"/arm-andoya_nddiag_corrected_quicklook", "Andoya (Cloudnet)", "Arctic", "Cloudnet", "low"),   # Nd > N_total in 95% of hours; generated 2020 der not used; Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
+    (r"/arm-bankhead_nddiag_corrected_quicklook", "Bankhead", "Continental", "Cloudnet", "low"),           # 98 h; Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
     (r"/lasic_cloudnet_smps_quicklook", "LASIC (Cloudnet, SMPS)", "Marine", "Cloudnet", "low"),   # 8 h with cloud_frac >= 0.5
-    (r"/cabauw_cloudnet", "Cabauw", "Continental", "Cloudnet", "moderate"),
-    (r"/granada_cloudnet", "Granada", "Continental", "Cloudnet", "moderate"),
-    (r"/palaiseau_cloudnet", "Palaiseau", "Continental", "Cloudnet", "low"),
+    (r"/cabauw_nddiag_corrected_quicklook", "Cabauw", "Continental", "Cloudnet", "moderate"),   # Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
+    (r"/granada_nddiag_corrected_quicklook", "Granada", "Continental", "Cloudnet", "moderate"),   # Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
+    (r"/palaiseau_nddiag_corrected_quicklook", "Palaiseau", "Continental", "Cloudnet", "low"),   # Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
     (r"/schneefernerhaus_cloudnet", "Schneefernerhaus", "Continental", "Cloudnet", "low"),   # mountain site; Nd/N100 2-15, few hours
-    (r"/bucharest_cloudnet", "Bucharest", "Continental", "Cloudnet", "moderate"),
-    (r"/melpitz_cloudnet", "Melpitz", "Continental", "Cloudnet", "moderate"),
-    (r"/leipzig_cloudnet_quicklook", "Leipzig", "Continental", "Cloudnet", "moderate"),     # TROPOS urban-background TDMPS (EBAS DE0055B), 695 h
-    (r"/chilbolton_cloudnet_gen_quicklook", "Chilbolton", "Continental", "Cloudnet", "moderate"),   # portal + generated der 2006-10; EBAS GB0036R SMPS (Harwell, 49 km); 572 h, S and D_Delta stable over cloud_frac 0.3-0.9
-    (r"/lindenberg_cloudnet_quicklook", "Lindenberg", "Continental", "Cloudnet", "moderate"),   # EBAS DE0044R (Melpitz, 111 km); 1427 h, stable over cloud_frac
-    (r"/juelich_cloudnet_quicklook", "Juelich", "Continental", "Cloudnet", "low"),   # EBAS BE0007R (Vielsalm, 73 km); S flips sign with cloud_frac (+0.41 at 0.5, -0.28 at 0.8), D_Delta stable 112-121 nm
-    (r"/munich_cloudnet_quicklook", "Munich", "Continental", "Cloudnet", "low"),     # EBAS DE0043G (Hohenpeissenberg, 57 km, hilltop +447 m: partly above the boundary layer); 720 h
+    (r"/bucharest_nddiag_corrected_quicklook", "Bucharest", "Continental", "Cloudnet", "moderate"),   # Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
+    (r"/melpitz_nddiag_corrected_quicklook", "Melpitz", "Continental", "Cloudnet", "moderate"),   # Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
+    (r"/leipzig_nddiag_corrected_quicklook", "Leipzig", "Continental", "Cloudnet", "moderate"),     # TROPOS urban-background TDMPS (EBAS DE0055B), 695 h; Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
+    (r"/chilbolton_nddiag_corrected_quicklook", "Chilbolton", "Continental", "Cloudnet", "moderate"),   # portal + generated der 2006-10; EBAS GB0036R SMPS (Harwell, 49 km); 572 h, S and D_Delta stable over cloud_frac 0.3-0.9; Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
+    (r"/lindenberg_nddiag_corrected_quicklook", "Lindenberg", "Continental", "Cloudnet", "moderate"),   # EBAS DE0044R (Melpitz, 111 km); 1427 h, stable over cloud_frac; Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
+    (r"/juelich_nddiag_corrected_quicklook", "Juelich", "Continental", "Cloudnet", "low"),   # EBAS BE0007R (Vielsalm, 73 km); S flips sign with cloud_frac (+0.41 at 0.5, -0.28 at 0.8), D_Delta stable 112-121 nm; Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
+    (r"/munich_nddiag_corrected_quicklook", "Munich", "Continental", "Cloudnet", "low"),     # EBAS DE0043G (Hohenpeissenberg, 57 km, hilltop +447 m: partly above the boundary layer); 720 h; Nd corrected 2026-12-09 (radiometer days, lowest liquid layer, x (L_cov/LWP)^2; cloudnet_nd_diagnostics.py)
 ]
 SKIP = [r"pilot_", r"_median", r"_orig", r"_sza\d", r"/ena_2023_", r"pnsd_",
         r"_gen_quicklook"]   # builds with generated der (cloudnet_gen_der.py) are used only once SOURCES names them
