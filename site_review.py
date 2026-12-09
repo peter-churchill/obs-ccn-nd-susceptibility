@@ -107,7 +107,7 @@ def profile(d, mask):
     return tab, dd
 
 
-def sources_by_site(only):
+def sources_by_site(only, all_methods=False):
     """Remote-sensing builds (Cloudnet, Ground NDROP) grouped by site, parked ones included."""
     import glob
     by, seen = {}, set()
@@ -116,7 +116,7 @@ def sources_by_site(only):
         if skipped(p) or "_lwpqc" in p:
             continue
         src = next((s for s in SOURCES if re.search(s[0], p)), None)
-        if src is None or src[3] not in METHODS or src[1] in seen:
+        if src is None or src[3] not in METHODS + (("Ship in situ",) if all_methods else ()) or src[1] in seen:
             continue
         nc = built_file(p)
         if nc is None:
@@ -124,7 +124,8 @@ def sources_by_site(only):
         seen.add(src[1])
         by.setdefault(site_of(src[1]), []).append(dict(label=src[1], regime=src[2], method=src[3], quality=src[4],
                                                        nc=nc, csv=p))
-    by = {k: v for k, v in by.items() if any(s["method"] != "Ground in situ" for s in v)}   # remote-sensing pages only
+    if not all_methods:                                                  # remote-sensing pages only
+        by = {k: v for k, v in by.items() if any(s["method"] != "Ground in situ" for s in v)}
     if only:
         want = {x.lower() for x in only}
         by = {k: v for k, v in by.items() if k.lower() in want}
@@ -347,11 +348,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--sites", nargs="*", default=None)
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--all-methods", action="store_true", help="also pages for in-situ and ship entries on their own")
     ap.add_argument("--min-cf", type=float, default=0.5)
     ap.add_argument("--n-boot", type=int, default=200)
     ap.add_argument("--out-dir", default="figures/site_review")
     a = ap.parse_args()
-    by = sources_by_site(a.sites)
+    by = sources_by_site(a.sites, a.all_methods)
     if a.list:
         for site, srcs in sorted(by.items()):
             print(site)
