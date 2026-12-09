@@ -43,7 +43,9 @@ import argparse
 import glob
 import os
 import sys
-from multiprocessing import Pool
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
+from multiprocessing import get_context
 
 import numpy as np
 import pandas as pd
@@ -153,21 +155,52 @@ def stage_profiles(a):
         files = files[:: max(1, len(files) // a.limit)][: a.limit]
     print(f"{a.site}: {len(files)} der days")
     parts, msgs = [], []
-    with Pool(a.jobs) as pool:
-        for k, (df, msg) in enumerate(pool.imap(one_day, [(f, a.lwc_dir) for f in files], chunksize=4)):
-            if df is not None and len(df):
-                parts.append(df)
-            if msg:
-                msgs.append(msg)
-            if (k + 1) % 200 == 0:
-                print(f"  {k + 1}/{len(files)} days", flush=True)
-    for m in msgs[:10]:
+    todo = list(files)
+    for attempt in range(3):                       # a worker that crashes (bad file) breaks the pool; redo the rest
+        if not todo:
+            break
+        workers = a.jobs if attempt == 0 else 1
+        done = set()
+        try:
+            with ProcessPoolExecutor(workers, mp_context=get_context("fork")) as ex:
+                futs = {ex.submit(one_day, (f, a.lwc_dir)): f for f in todo}
+                for k, fu in enumerate(as_completed(futs)):
+                    df, msg = fu.result()
+                    done.add(futs[fu])
+                    if df is not None and len(df):
+                        parts.append(df)
+                    if msg:
+                        msgs.append(msg)
+                    if (k + 1) % 200 == 0:
+                        print(f"  {k + 1}/{len(todo)} days", flush=True)
+        except BrokenProcessPool:
+            left = [f for f in todo if f not in done]
+            print(f"  a worker crashed; {len(left)} days left, retrying one at a time", flush=True)
+            if attempt == 1:                       # one at a time: the first unfinished day is the bad one
+                bad = left[0]
+                msgs.append(f"{os.path.basename(bad)[:8]}: crashed the reader, skipped ({bad})")
+                left = left[1:]
+            todo = left
+            continue
+        todo = []
+    if todo:                                       # still crashing after the retries: skip the rest one by one
+        for f in todo:
+            try:
+                with ProcessPoolExecutor(1, mp_context=get_context("fork")) as ex:
+                    df, msg = ex.submit(one_day, (f, a.lwc_dir)).result()
+                if df is not None and len(df):
+                    parts.append(df)
+                if msg:
+                    msgs.append(msg)
+            except BrokenProcessPool:
+                msgs.append(f"{os.path.basename(f)[:8]}: crashed the reader, skipped ({f})")
+    for m in [m for m in msgs if "crashed" in m] + [m for m in msgs if "crashed" not in m][:10]:
         print("  skip", m)
     if len(msgs) > 10:
         print(f"  ... {len(msgs)} days skipped in all")
     if not parts:
         sys.exit("no profiles")
-    p = pd.concat(parts, ignore_index=True)
+    p = pd.concat(parts, ignore_index=True).sort_values("time").reset_index(drop=True)
     os.makedirs(a.out, exist_ok=True)
     tag = "" if a.pattern == "" else "_" + a.pattern
     fn = os.path.join(a.out, f"{a.site}_profiles{tag}.csv.gz")
