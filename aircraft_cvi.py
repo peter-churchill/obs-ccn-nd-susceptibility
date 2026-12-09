@@ -167,6 +167,17 @@ class CVIPairing:
                             cpc=st["cpc_cvi"].to_numpy()[m][good] / ef[m][good])
             self.parts[key] = part
         r_, i_ = self.parts["res"], self.parts["int"]
+        # drop FIMS bins that are often empty in cloud (the ~600 nm top bin at ACE-ENA): one empty bin in a pass
+        # mean leaves N(>D) undefined for every cutoff below it
+        allx = np.vstack([r_["X"], i_["X"]])
+        fin = np.isfinite(allx).mean(axis=0) if len(allx) else np.ones(len(self.dnm))
+        keep = fin >= a.cvi_min_bin_cover
+        if (~keep).any():
+            print(f"CVI pairing: dropped FIMS bins {np.round(self.dnm[~keep]).astype(int).tolist()} nm "
+                  f"(finite in < {a.cvi_min_bin_cover:.0%} of in-cloud seconds)")
+            self.dnm = self.dnm[keep]
+            for part in (r_, i_):
+                part["X"] = part["X"][:, keep]
         self.cut = float(np.nanmedian(r_["cut"])) if len(r_["t"]) else np.nan
         print(f"CVI pairing: {len(r_['t'])} residual s (CVI inlet, in cloud, steady >= {a.cvi_settle} s, "
               f"EF {a.cvi_ef_min:g}-{a.cvi_ef_max:g}; median EF {np.nanmedian(r_['ef']) if len(r_['t']) else np.nan:.1f}, "

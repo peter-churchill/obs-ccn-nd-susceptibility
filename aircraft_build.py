@@ -349,6 +349,8 @@ def main():
     ap.add_argument("--cvi-settle", type=int, default=5, help="cvi: s after an inlet switch that are dropped")
     ap.add_argument("--cvi-cloud-pad", type=int, default=2, help="cvi: s of cloud needed on each side of a second")
     ap.add_argument("--cvi-ef-min", type=float, default=1.5, help="cvi: lowest enhancement factor accepted")
+    ap.add_argument("--cvi-min-bin-cover", type=float, default=0.9,
+                    help="cvi: drop FIMS bins finite in fewer than this share of the in-cloud seconds")
     ap.add_argument("--cvi-ef-max", type=float, default=50.0, help="cvi: highest enhancement factor accepted")
     a = ap.parse_args()
     cvi = a.aerosol_pairing == "cvi"
