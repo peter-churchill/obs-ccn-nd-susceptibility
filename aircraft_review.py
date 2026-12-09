@@ -16,10 +16,12 @@ resamples whole flights (one flight per day). No cloud-fraction or cloud-base sc
 
 Page layout
   Row 1  S(D) with 95 % flight-block CI (main build) and the other builds; r(D); delta(D) with D_Delta and its CI.
-  Row 2  (a) passes <= 100 m vs 100-300 m above the local cloud base
+  Row 2  (a) passes <= 100 m vs 100-300 m above the local cloud base; unbinned OLS slope of log Nd on log N(>D) with and
+             without log sigma_w as a second predictor (flight-block CI): how much of S is shared with the updraft
          (b) leave one year out (campaigns over >= 2 years), else first vs second half of the flights
          (c) delta(D) for all variants: how far D_Delta moves
-         (d) aerosol near the pass (|dt| <= 10 min and <= 20 km) vs farther; low vs high sigma_w where met exists
+         (d) aerosol near the pass (|dt| <= 10 min and <= 20 km) vs farther; low vs high sigma_w; passes with >= 60 s of
+             below-cloud aerosol; S from spectra smoothed by a 3-bin running median (noise check)
   Row 3  (e) passes per flight  (f) log10(Nd/N100) with the share of passes where Nd > N_total
          (g) distance between pass and aerosol  (h) summary numbers and the SOURCES note
   Row 4  (i) the below-cloud dN/dlogDp of every pass of the main build, coloured by that pass's Nd, with the median
@@ -38,7 +40,7 @@ import pandas as pd
 import xarray as xr
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from arm_ena_nd_pnsd import _base_mask, bootstrap_by_day, _ci  # noqa: E402
+from arm_ena_nd_pnsd import _base_mask, bootstrap_by_day, cumulative_above, _ci  # noqa: E402
 from cloudnet_lcl import built_file  # noqa: E402
 from plot_s_at_ddelta import SOURCES, skipped  # noqa: E402
 from site_review import COLS, profile, source_comments, _wrap  # noqa: E402
@@ -46,6 +48,8 @@ from site_review import COLS, profile, source_comments, _wrap  # noqa: E402
 QUAL_ORDER = ["robust", "moderate", "slope only", "Nd unverified", "low", "parked", "unlisted"]
 NEAR_DT_S, NEAR_KM = 600.0, 20.0
 MIN_PASSES = 20
+MIN_AER_S = 60          # s of below-cloud aerosol for the screened variant (one full SMPS scan)
+SMOOTH_BINS = 3         # running median over size bins (log D) for the smoothed-spectra variant
 
 
 def campaign_of(label):
@@ -64,7 +68,7 @@ def load(src):
         d = dict(diam=ds["diameter"].values, ccn_all=ds["CCN"].values, y_all=ds["CDNC"].values,
                  times=pd.DatetimeIndex(ds.time.values).values, notes=notes, attrs=dict(ds.attrs),
                  ntot=g("N_tot"), above=g("above_base"), aer_dt=g("aer_dt_s"), aer_km=g("aer_dist_km"),
-                 sigw=g("sigma_w"), lwc=g("LWC"),
+                 sigw=g("sigma_w"), lwc=g("LWC"), n_aer=g("n_aer_s"),
                  psd=ds["dNdlogDp"].values.astype(float) if "dNdlogDp" in ds else None,
                  psd_d=ds["aerosol_diameter"].values.astype(float) if "aerosol_diameter" in ds else None)
     d["m"] = base & np.isfinite(d["y_all"]) & (d["y_all"] > 0)
@@ -220,14 +224,39 @@ def review_campaign(camp, srcs, a, comments):
             mk = m0 & sel
             if mk.sum() >= MIN_PASSES:
                 variants.append((ax_ae, f"{lab} ({mk.sum()})", mk, c))
+    if d0["n_aer"] is not None:
+        mk = m0 & (d0["n_aer"] >= MIN_AER_S)
+        if mk.sum() >= MIN_PASSES and mk.sum() < m0.sum():
+            variants.append((ax_ae, f"aerosol ≥ {MIN_AER_S:.0f} s ({mk.sum()})", mk, "tab:cyan"))
     dds = {}
     for ax, lab, mk, c in variants:
         tab, dd = profile(d0, mk)
         ax.plot(diam, tab.S, color=c, lw=1.1, label=lab)
         ax_dv.plot(diam, tab.delta_dex, color=c, lw=0.8, alpha=0.8)
         dds[lab] = dd
-    for ax, title in ((ax_ab, "a  height above cloud base"), (ax_yr, yr_title), (ax_dv, "c  delta(D), all variants"),
-                      (ax_ae, "d  aerosol pairing / turbulence")):
+    extra = {}
+    sm = smoothed_variant(d0, m0, diam)
+    if sm is not None:
+        tab_s, dd_s, note_s = sm
+        ax_ae.plot(diam, tab_s.S, color="k", lw=1.1, ls="--", label=f"smoothed spectra ({SMOOTH_BINS}-bin median)")
+        ax_dv.plot(diam, tab_s.delta_dex, color="k", lw=0.8, ls="--")
+        dds["smoothed spectra"] = dd_s
+        extra["S100_smoothed"] = tab_s.S[i100]
+        print(f"  smoothed-spectra check: {note_s}")
+    if d0["n_aer"] is not None:
+        mk = m0 & (d0["n_aer"] >= MIN_AER_S)
+        extra["passes_aer60"] = int(mk.sum())
+        extra["S100_aer60"] = profile(d0, mk)[0].S[i100] if mk.sum() >= MIN_PASSES else np.nan
+    pr = partial_sigma_w(d0, m0, diam, a.n_boot)
+    if pr is not None:
+        s_ols, s_par, lo, hi, n_par = pr
+        ax_ab.fill_between(diam, lo, hi, color="tab:blue", alpha=0.12, lw=0)
+        ax_ab.plot(diam, s_ols, color="tab:gray", lw=1.1, ls="--", label=f"unbinned OLS ({n_par})")
+        ax_ab.plot(diam, s_par, color="tab:blue", lw=1.4, label=f"OLS | log σ_w, 95% CI ({n_par})")
+        extra["S100_ols"], extra["S100_ols_given_sigw"] = s_ols[i100], s_par[i100]
+    rows[0].update(extra)
+    for ax, title in ((ax_ab, "a  height above base; slope given σ_w"), (ax_yr, yr_title), (ax_dv, "c  delta(D), all variants"),
+                      (ax_ae, "d  aerosol pairing / turbulence / spectra")):
         ax.set_title(title, loc="left", fontsize=9)
     for ax in (ax_ab, ax_yr, ax_ae):
         ax.plot(diam, tab0.S, color="0.6", lw=2.5, alpha=0.4, zorder=0)
@@ -305,6 +334,68 @@ def review_campaign(camp, srcs, a, comments):
     return fig, rows
 
 
+def smooth_psd(P, n=SMOOTH_BINS):
+    """Running median over n neighbouring size bins (log D order) of each pass's dN/dlogDp."""
+    return pd.DataFrame(P).T.rolling(n, center=True, min_periods=2).median().T.to_numpy()
+
+
+def smoothed_variant(d, m, diam):
+    """S(D) with N(>D) recomputed from smoothed spectra; None if the build has no spectra."""
+    if d["psd"] is None or d["psd_d"] is None:
+        return None
+    P, D = d["psd"][m], d["psd_d"]
+    o = np.argsort(D)
+    P, D = P[:, o], D[o]
+    raw = cumulative_above(P, D, diam)
+    smo = cumulative_above(smooth_psd(P), D, diam)
+    ref = d["ccn_all"][m]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        k = np.isfinite(raw) & np.isfinite(ref) & (ref > 0)
+        agree = np.nanmedian(raw[k] / ref[k]) if k.any() else np.nan
+    cc = np.full(d["ccn_all"].shape, np.nan)
+    cc[m] = smo
+    tab, d_delta = profile(dict(d, ccn_all=cc), m)
+    return tab, d_delta, f"N(>D) from the stored spectra / build CCN, median {agree:.3f} (1 = same spectra)"
+
+
+def partial_sigma_w(d, m, diam, n_boot, seed=3):
+    """Unbinned OLS slope of log Nd on log N(>D), and the same with log sigma_w as a second predictor,
+    with a flight-block bootstrap CI on the partial slope. None without sigma_w."""
+    if d["sigw"] is None:
+        return None
+    k = m & np.isfinite(d["sigw"]) & (d["sigw"] > 0)
+    if k.sum() < 2 * MIN_PASSES:
+        return None
+    ly, lw = np.log10(d["y_all"][k]), np.log10(d["sigw"][k])
+    lx = np.log10(np.where(d["ccn_all"][k] > 0, d["ccn_all"][k], np.nan))
+    days = pd.DatetimeIndex(d["times"][k]).normalize()
+    ud = np.array(sorted(set(days)))
+    idx = {u: np.flatnonzero(days == u) for u in ud}
+
+    def fit(rows):
+        s1, s2 = np.full(len(diam), np.nan), np.full(len(diam), np.nan)
+        for j in range(len(diam)):
+            x = lx[rows, j]
+            g = np.isfinite(x)
+            if g.sum() < 10:
+                continue
+            X1 = np.c_[np.ones(g.sum()), x[g]]
+            X2 = np.c_[X1, lw[rows][g]]
+            s1[j] = np.linalg.lstsq(X1, ly[rows][g], rcond=None)[0][1]
+            s2[j] = np.linalg.lstsq(X2, ly[rows][g], rcond=None)[0][1]
+        return s1, s2
+
+    all_rows = np.arange(k.sum())
+    s_ols, s_par = fit(all_rows)
+    rng = np.random.default_rng(seed)
+    boots = []
+    for _ in range(n_boot):
+        pick = rng.choice(ud, size=len(ud), replace=True)
+        boots.append(fit(np.concatenate([idx[u] for u in pick]))[1])
+    lo, hi = np.nanpercentile(np.array(boots), [2.5, 97.5], axis=0)
+    return s_ols, s_par, lo, hi, int(k.sum())
+
+
 def psd_panels(ax, axb, loaded, dd0, plt, fig):
     """(i) every pass's below-cloud dN/dlogDp coloured by its Nd; (j) median spectrum per build."""
     from matplotlib.colors import LogNorm
@@ -313,7 +404,11 @@ def psd_panels(ax, axb, loaded, dd0, plt, fig):
         for a_ in (ax, axb):
             a_.text(0.5, 0.5, "no dNdlogDp in the build", transform=a_.transAxes, ha="center", color="0.5")
         return
-    P, D, nd = d0["psd"][d0["m"]], d0["psd_d"], d0["y_all"][d0["m"]]
+    o = np.argsort(d0["psd_d"])
+    D, nd = d0["psd_d"][o], d0["y_all"][d0["m"]]
+    P = smooth_psd(d0["psd"][d0["m"]][:, o])
+    keep = D >= 10.0                                     # cutoffs start at 10 nm
+    P, D = P[:, keep], D[keep]
     ok = np.isfinite(P).any(axis=1) & (nd > 0)
     P, nd = P[ok], nd[ok]
     norm = LogNorm(vmin=max(np.nanpercentile(nd, 2), 1), vmax=np.nanpercentile(nd, 98))
@@ -333,17 +428,22 @@ def psd_panels(ax, axb, loaded, dd0, plt, fig):
     cb.ax.xaxis.set_major_locator(_FL(tk))
     cb.ax.xaxis.set_major_formatter(_SF())
     cb.ax.xaxis.set_minor_formatter(_NF())
-    ax.set_title(f"i  below-cloud dN/dlogDp of every pass, {s0['label']} (colour = its Nd)", loc="left", fontsize=9)
+    ax.set_title(f"i  each pass's below-cloud dN/dlogDp, {s0['label']} (colour = Nd; {SMOOTH_BINS}-bin median)",
+                 loc="left", fontsize=9)
     for k, (s, d) in enumerate(loaded[:len(COLS)]):
         if d["psd"] is None or d["psd_d"] is None:
             continue
-        Q = np.where(d["psd"][d["m"]] > 0, d["psd"][d["m"]], np.nan)
+        oo = np.argsort(d["psd_d"])
+        Dq = d["psd_d"][oo]
+        Q = smooth_psd(d["psd"][d["m"]][:, oo])
+        Q, Dq = Q[:, Dq >= 10.0], Dq[Dq >= 10.0]
+        Q = np.where(Q > 0, Q, np.nan)
         if not np.isfinite(Q).any():
             continue
-        axb.plot(d["psd_d"], np.nanmedian(Q, axis=0), color=COLS[k], lw=2.0 if k == 0 else 1.1,
+        axb.plot(Dq, np.nanmedian(Q, axis=0), color=COLS[k], lw=2.0 if k == 0 else 1.1,
                  ls="-" if k == 0 else "--", label=f"{s['label']} ({int(d['m'].sum())})")
         if k == 0:
-            axb.fill_between(d["psd_d"], np.nanpercentile(Q, 25, axis=0), np.nanpercentile(Q, 75, axis=0),
+            axb.fill_between(Dq, np.nanpercentile(Q, 25, axis=0), np.nanpercentile(Q, 75, axis=0),
                              color="0.85", lw=0, label="main build, interquartile range")
     axb.set_title("j  median below-cloud dN/dlogDp per build", loc="left", fontsize=9)
     from matplotlib.ticker import FixedLocator, NullFormatter, ScalarFormatter
