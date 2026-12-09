@@ -110,10 +110,20 @@ def main():
     ap.add_argument("--out", default="figures/synthesis/station_map.png")
     a = ap.parse_args()
     t = pd.read_csv(a.table)
-    rows, missing = [], []
+    rows, missing, camp = [], [], {}
     for r in t.itertuples():
         if r.method == "Aircraft":
             lat, lon, how = aircraft_positions(r)
+            key = base_name(r.label).split()[0]                          # one marker per campaign (ACTIVATE winter + summer)
+            if lat is not None and key in camp:
+                i = camp[key]
+                r0, la0, lo0, h0 = rows[i]
+                rows[i] = (r0._replace(label=key), np.concatenate([la0, lat]), np.concatenate([lo0, lon]), h0)
+                print(f"{r.label:28s} merged into {key}")
+                continue
+            if lat is not None:
+                camp[key] = len(rows)
+                r = r._replace(label=key) if key != base_name(r.label) else r
         else:
             c = site_coords(r.label)
             lat, lon, how = (np.array([c[0]]), np.array([c[1]]), "site") if c else (None, None, None)
