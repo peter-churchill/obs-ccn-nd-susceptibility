@@ -206,19 +206,20 @@ class CVIPairing:
         a = self.a
         R, I = self.parts["res"], self.parts["int"]
         sr, si = self._pick(R, r), self._pick(I, r)
-        need_int = a.cvi_component == "total"
-        if sr.sum() < a.min_cvi or (need_int and si.sum() < a.min_cvi):
+        need_int = a.cvi_component in ("total", "interstitial")
+        need_res = a.cvi_component in ("total", "residual")
+        if (need_res and sr.sum() < a.min_cvi) or (need_int and si.sum() < a.min_cvi):
             return None
         nan = float("nan")
         with warnings.catch_warnings():                 # all-NaN FIMS bins (edges) give NaN, not a warning
             warnings.simplefilter("ignore", RuntimeWarning)
-            spec_r = np.nanmean(R["X"][sr], axis=0)
+            spec_r = np.nanmean(R["X"][sr], axis=0) if sr.sum() >= a.min_cvi else np.full(len(self.dnm), np.nan)
             spec_i = np.nanmean(I["X"][si], axis=0) if si.sum() >= a.min_cvi else np.full(len(self.dnm), np.nan)
-        spec = spec_r + spec_i if need_int else spec_r
+        spec = {"total": spec_r + spec_i, "residual": spec_r, "interstitial": spec_i}[a.cvi_component]
         tot = lambda s: float(cumulative_above(s[None, :], self.dnm, np.array([self.dnm.min()]), None)[0][0]) \
             if np.isfinite(s).any() else nan                                                    # noqa: E731
-        t_all = R["t"][sr].append(I["t"][si] if need_int else I["t"][:0])
-        p_all = pd.concat([R["pos"][sr], I["pos"][si] if need_int else I["pos"][:0]])
+        t_all = (R["t"][sr] if need_res else R["t"][:0]).append(I["t"][si] if need_int else I["t"][:0])
+        p_all = pd.concat([R["pos"][sr] if need_res else R["pos"][:0], I["pos"][si] if need_int else I["pos"][:0]])
         dt = lambda tt: float(np.median(np.abs((tt - r.time).total_seconds()))) if len(tt) else nan   # noqa: E731
         extra = {"n_aer_s": int(len(t_all)), "aer_alt": float(np.nanmedian(p_all["alt"])),
                  "aer_dt_s": dt(t_all),

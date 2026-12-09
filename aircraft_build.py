@@ -341,8 +341,9 @@ def main():
     ap.add_argument("--fims-dir", default=None, help="cvi: raw FIMS folder (default <campaign>/*aaffimsF1.b1)")
     ap.add_argument("--cvi-dir", default=None,
                     help="cvi: inlet state folder (default <campaign>/*aafinletcviF1.c1, else the merged met file)")
-    ap.add_argument("--cvi-component", choices=["total", "residual"], default="total",
-                    help="cvi: aerosol = residual + interstitial (total inlet, as Virtanen et al.) or residuals only")
+    ap.add_argument("--cvi-component", choices=["total", "residual", "interstitial"], default="total",
+                    help="cvi: aerosol = residual + interstitial (total inlet, as Virtanen et al.), residuals only, or the "
+                         "isokinetic in-cloud sample only (the total, if that inlet also takes in droplets)")
     ap.add_argument("--cvi-dt", type=float, default=300.0, help="cvi: s before the pass start / after its end")
     ap.add_argument("--cvi-dist", type=float, default=20.0, help="cvi: km from the pass")
     ap.add_argument("--min-cvi", type=int, default=10, help="cvi: seconds needed for each component")

@@ -14,6 +14,7 @@ import os
 import warnings
 
 import matplotlib
+import matplotlib.ticker
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
@@ -65,7 +66,8 @@ def main():
         q = np.median(nres[ok] / nd_cut[ok]) if ok.any() else np.nan
         a0.set(xscale="log", yscale="log", xlim=(lo, hi), ylim=(lo, hi),
                xlabel="droplets above CVI cut (cm$^{-3}$)", ylabel="residual number (cm$^{-3}$)")
-        a0.set_title(f"{name}\nmedian residual/droplet {q:.2f}, {len(ds.time)} {unit}s", fontsize=9, loc="left")
+        name = name.replace("(in-cloud CVI pairing, ", "\n(in-cloud CVI pairing, ")
+        a0.set_title(f"{name}\nmedian residual/droplet {q:.2f}, {len(ds.time)} {unit}{'es' if unit == 'pass' else 's'}", fontsize=9, loc="left")
         a0.legend(fontsize=7.5, loc="upper left")
         a1 = ax[1, j]
         D = ds["aerosol_diameter"].values
@@ -78,9 +80,12 @@ def main():
                 warnings.simplefilter("ignore", RuntimeWarning)
                 q25, q50, q75 = np.nanpercentile(x[keep], [25, 50, 75], axis=0)
             a1.fill_between(D, np.clip(q25, 1e-2, None), np.clip(q75, 1e-2, None), color=col, alpha=0.2, lw=0)
-            a1.plot(D, np.clip(q50, 1e-2, None), color=col, lw=1.5, label=f"{lab} ({keep.sum()} {unit}s)")
+            a1.plot(D, np.clip(q50, 1e-2, None), color=col, lw=1.5, label=f"{lab} ({keep.sum()} {unit}{'es' if unit == 'pass' else 's'})")
         a1.set(xscale="log", yscale="log", xlabel="diameter (nm)", ylabel="dN/dlogD$_p$ (cm$^{-3}$)")
         a1.set_ylim(bottom=max(a1.get_ylim()[0], 0.1))
+        a1.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+        a1.set_xticks([t for t in (10, 20, 50, 100, 200, 500) if D.min() * 0.9 <= t <= D.max() * 1.1])
+        a1.xaxis.set_major_formatter(matplotlib.ticker.ScalarFormatter())
         a1.legend(fontsize=7.5, loc="lower center")
     fig.tight_layout()
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
