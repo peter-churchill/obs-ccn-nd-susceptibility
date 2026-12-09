@@ -23,6 +23,7 @@ residual (and the total) misses them; Nd_above_cut / CDNC says how much of the d
 import glob
 import os
 import sys
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -195,8 +196,10 @@ class CVIPairing:
         if sr.sum() < a.min_cvi or (need_int and si.sum() < a.min_cvi):
             return None
         nan = float("nan")
-        spec_r = np.nanmean(R["X"][sr], axis=0)
-        spec_i = np.nanmean(I["X"][si], axis=0) if si.sum() >= a.min_cvi else np.full(len(self.dnm), np.nan)
+        with warnings.catch_warnings():                 # all-NaN FIMS bins (edges) give NaN, not a warning
+            warnings.simplefilter("ignore", RuntimeWarning)
+            spec_r = np.nanmean(R["X"][sr], axis=0)
+            spec_i = np.nanmean(I["X"][si], axis=0) if si.sum() >= a.min_cvi else np.full(len(self.dnm), np.nan)
         spec = spec_r + spec_i if need_int else spec_r
         tot = lambda s: float(cumulative_above(s[None, :], self.dnm, np.array([self.dnm.min()]), None)[0][0]) \
             if np.isfinite(s).any() else nan                                                    # noqa: E731
