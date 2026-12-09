@@ -176,9 +176,12 @@ def main():
     p.add_argument("--min-cloud-frac", type=float, default=0.3)
     p.add_argument("--nd-stat", choices=["mean", "median"], default="mean",
                    help="how valid profiles are combined into hourly Nd (mean = in-cloud average as in the models; at ENA the hourly-mean NDROP matched the aircraft, the median was about 40 per cent low)")
+    p.add_argument("--max-d", type=float, default=300.0,
+                   help="largest cutoff diameter, nm (default 300 = the standard grid; same 5 nm step beyond it)")
     a = p.parse_args()
 
-    cut_nm = 2.0 * RADII_NM
+    radii = RADII_NM if a.max_d <= 300.0 else np.arange(5.0, a.max_d / 2.0 + 1e-9, 2.5)
+    cut_nm = 2.0 * radii
     nd = read_der(a.der_dir, a.min_pixels, a.max_base, a.n_range, a.nd_stat)
     nd = nd[nd.cloud_frac >= a.min_cloud_frac]
     if len(a.psd) == 1 and os.path.isdir(a.psd[0]):
@@ -207,7 +210,7 @@ def main():
          "nd_iqr_ratio": ("time", nd["nd_iqr_ratio"].to_numpy(),
                           {"units": "1", "long_name": "within-hour Q75/Q25 of N_scaled"})},
         coords={"time": hours.values,
-                "radius": ("radius", RADII_NM, {"units": "nm", "long_name": "cutoff radius"}),
+                "radius": ("radius", radii, {"units": "nm", "long_name": "cutoff radius"}),
                 "diameter": ("radius", cut_nm, {"units": "nm", "long_name": "cutoff diameter"})},
         attrs={"site": a.site_name, "der_dir": os.path.abspath(a.der_dir),
                "psd_files": ";".join(os.path.basename(x) for x in a.psd),

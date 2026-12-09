@@ -271,7 +271,7 @@ def review_site(site, srcs, a, comments):
 
     for ax in xaxes:
         ax.set_xscale("log")
-        ax.xaxis.set_major_locator(FixedLocator([10, 20, 50, 100, 200, 300]))
+        ax.xaxis.set_major_locator(FixedLocator([10, 20, 50, 100, 200, 300, 500]))
         ax.xaxis.set_major_formatter(ScalarFormatter())
         ax.xaxis.set_minor_formatter(NullFormatter())
         ax.set_xlabel("cutoff diameter, nm", fontsize=8)

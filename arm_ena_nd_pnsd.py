@@ -1134,7 +1134,7 @@ def cmd_quicklook(args):
     from matplotlib.ticker import FixedLocator, NullFormatter, ScalarFormatter
     for a in ax:
         a.set_xscale("log")
-        a.xaxis.set_major_locator(FixedLocator([10, 20, 50, 100, 200, 300]))
+        a.xaxis.set_major_locator(FixedLocator([10, 20, 50, 100, 200, 300, 500]))
         a.xaxis.set_major_formatter(ScalarFormatter())
         a.xaxis.set_minor_formatter(NullFormatter())
         a.set_xlabel("Cutoff diameter (nm)")
