@@ -31,6 +31,11 @@ also gets what a parcel model needs (see aircraft_met.py):
  8. ams_org/so4/nh4/no3/chl [ug m-3, as stored]: median over the same below-cloud seconds as the aerosol,
     when the campaign has an AMS and at least --min-ams of those seconds have valid AMS data.
 
+With --aerosol-pairing cvi (ARM G-1 only; see aircraft_cvi.py) the aerosol of a pass is instead taken in cloud,
+in the same air, as in Virtanen et al. (2025): droplet residuals from the CVI inlet (raw FIMS / enhancement factor)
+plus the interstitial FIMS from the isokinetic inlet, within --cvi-dt s and --cvi-dist km of the pass; steps 4 and 8
+are skipped and a residual-number closure check is stored per pass.
+
 Output has the same layout as the other builds (CDNC, CCN(radius), cloud_frac = 1), one row
 per cloud pass, so `arm_ena_nd_pnsd.py quicklook` runs on it unchanged. The day-block
 bootstrap there resamples whole flights (one flight per day).
@@ -68,6 +73,7 @@ import xarray as xr
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from arm_ena_nd_pnsd import RADII_NM, cumulative_above  # noqa: E402
 from aircraft_met import read_met, default_met_dir  # noqa: E402
+from aircraft_cvi import CVIPairing, CVI_OUT  # noqa: E402
 
 
 def _diam_um(ds, dim):
@@ -329,7 +335,23 @@ def main():
     ap.add_argument("--min-ams", type=int, default=10, help="below-cloud seconds with valid AMS needed for a pass")
     ap.add_argument("--activate-stp", action="store_true",
                     help="ACTIVATE: keep aerosol at STP instead of converting to ambient")
+    ap.add_argument("--aerosol-pairing", choices=["below", "cvi"], default="below",
+                    help="below: clear-air isokinetic aerosol below cloud base (default); cvi: in-cloud residuals (CVI) "
+                         "+ interstitial aerosol in the same pass, ARM G-1 only (aircraft_cvi.py)")
+    ap.add_argument("--fims-dir", default=None, help="cvi: raw FIMS folder (default <campaign>/*aaffimsF1.b1)")
+    ap.add_argument("--cvi-dir", default=None,
+                    help="cvi: inlet state folder (default <campaign>/*aafinletcviF1.c1, else the merged met file)")
+    ap.add_argument("--cvi-component", choices=["total", "residual"], default="total",
+                    help="cvi: aerosol = residual + interstitial (total inlet, as Virtanen et al.) or residuals only")
+    ap.add_argument("--cvi-dt", type=float, default=300.0, help="cvi: s before the pass start / after its end")
+    ap.add_argument("--cvi-dist", type=float, default=20.0, help="cvi: km from the pass")
+    ap.add_argument("--min-cvi", type=int, default=10, help="cvi: seconds needed for each component")
+    ap.add_argument("--cvi-settle", type=int, default=5, help="cvi: s after an inlet switch that are dropped")
+    ap.add_argument("--cvi-cloud-pad", type=int, default=2, help="cvi: s of cloud needed on each side of a second")
+    ap.add_argument("--cvi-ef-min", type=float, default=1.5, help="cvi: lowest enhancement factor accepted")
+    ap.add_argument("--cvi-ef-max", type=float, default=50.0, help="cvi: highest enhancement factor accepted")
     a = ap.parse_args()
+    cvi = a.aerosol_pairing == "cvi"
 
     if a.format == "activate":
         from activate_reader import read_cloud_activate, read_aerosol_activate
@@ -356,26 +378,32 @@ def main():
                                          probe=a.ncar_aerosol_probe, var=a.ncar_aerosol_var)
     else:
         c = read_cloud(a.cloud_dir, a.nd_dmin, a.nd_dmax)
-        aer, am, dnm = read_aerosol(a.aerosol_dir, cloud=c if a.clear_nd > 0 else None, clear_nd=a.clear_nd,
-                                    form=a.aerosol_form)
-    bad = (aer.to_numpy()[:, dnm >= 100] > a.max_dndlogdp).any(axis=1)
-    if bad.any():
-        aer.loc[bad, :] = np.nan
-        print(f"Aerosol: dropped {int(bad.sum())} of {len(aer)} s with dN/dlogDp > {a.max_dndlogdp:g} cm-3 at >= 100 nm")
-    aer_ok = np.isfinite(aer.to_numpy()).any(axis=1)
-    tot = aer.to_numpy() * np.gradient(np.log10(dnm))[None, :]
+        if not cvi:
+            aer, am, dnm = read_aerosol(a.aerosol_dir, cloud=c if a.clear_nd > 0 else None, clear_nd=a.clear_nd,
+                                        form=a.aerosol_form)
+    mdir_met = a.met_dir if (a.met_dir or "").lower() not in ("", "none") else default_met_dir(a.format, a.cloud_dir, a.merge_dir)
+    cv = None
+    if cvi:
+        cv = CVIPairing(a, c, read_aerosol, read_cloud, mdir_met)
+        dnm = cv.dnm
+    else:
+        bad = (aer.to_numpy()[:, dnm >= 100] > a.max_dndlogdp).any(axis=1)
+        if bad.any():
+            aer.loc[bad, :] = np.nan
+            print(f"Aerosol: dropped {int(bad.sum())} of {len(aer)} s with dN/dlogDp > {a.max_dndlogdp:g} cm-3 at >= 100 nm")
+        aer_ok = np.isfinite(aer.to_numpy()).any(axis=1)
+        tot = aer.to_numpy() * np.gradient(np.log10(dnm))[None, :]
+        print(f"Aerosol: {len(aer)} clear-air s, {dnm.min():.1f}-{dnm.max():.0f} nm, "
+              f"median N_tot {np.nanmedian(np.nansum(tot, axis=1)):.0f} cm-3 over the probe's range")
     print(f"Cloud probe: {len(c)} s on {c.index.normalize().nunique()} flights; "
           f"in cloud (Nd >= {a.min_nd}, LWC >= {a.min_lwc}): {((c.Nd >= a.min_nd) & (c.LWC >= a.min_lwc)).sum()} s; "
           f"median in-cloud Nd {c.Nd[(c.Nd >= a.min_nd) & (c.LWC >= a.min_lwc)].median():.0f} cm-3")
-    print(f"Aerosol: {len(aer)} clear-air s, {dnm.min():.1f}-{dnm.max():.0f} nm, "
-          f"median N_tot {np.nanmedian(np.nansum(tot, axis=1)):.0f} cm-3 over the probe's range")
 
     p = cloud_passes(c, a)
     if p.empty:
         sys.exit("No cloud passes found.")
     met = None
     if (a.met_dir or "").lower() != "none":
-        mdir_met = a.met_dir or default_met_dir(a.format, a.cloud_dir, a.merge_dir)
         met = read_met(mdir_met)
     if met is not None:
         pos = c[["alt", "lat", "lon"]].copy()
@@ -386,29 +414,41 @@ def main():
             print("  met: no position match with the cloud probe; base T/p from the pass mean only")
     print(f"Cloud passes within {a.max_above_base:.0f} m of base: {len(p)}")
     cut_nm = 2.0 * RADII_NM
-    rows, ccn_rows, pnsd, wsamp = [], [], [], []
+    rows, ccn_rows, pnsd, wsamp, spec_res, spec_int = [], [], [], [], [], []
     for _, r in p.iterrows():
-        tw = (am.index >= r.time - pd.Timedelta(seconds=a.max_dt)) & (am.index <= r.time + pd.Timedelta(seconds=a.max_dt))
-        below = am["alt"].to_numpy() <= r.cloud_base - a.below_margin
-        near = _km(r.lat, r.lon, am["lat"].to_numpy(), am["lon"].to_numpy()) <= a.max_dist
-        sel = tw & below & near & aer_ok
-        if sel.sum() < a.min_aer:
-            continue
-        med = (np.nanmean if a.aer_stat == "mean" else np.nanmedian)(aer.to_numpy()[sel], axis=0)
+        if cv is None:
+            tw = (am.index >= r.time - pd.Timedelta(seconds=a.max_dt)) & (am.index <= r.time + pd.Timedelta(seconds=a.max_dt))
+            below = am["alt"].to_numpy() <= r.cloud_base - a.below_margin
+            near = _km(r.lat, r.lon, am["lat"].to_numpy(), am["lon"].to_numpy()) <= a.max_dist
+            sel = tw & below & near & aer_ok
+            if sel.sum() < a.min_aer:
+                continue
+            med = (np.nanmean if a.aer_stat == "mean" else np.nanmedian)(aer.to_numpy()[sel], axis=0)
+            dts = np.abs((am.index[sel] - r.time).total_seconds())
+            extra = {"n_aer_s": int(sel.sum()), "aer_alt": float(np.nanmedian(am["alt"].to_numpy()[sel])),
+                     "aer_dt_s": float(np.median(dts)),
+                     "aer_dist_km": float(np.median(_km(r.lat, r.lon, am["lat"].to_numpy()[sel], am["lon"].to_numpy()[sel])))}
+            aer_times = am.index[sel]
+        else:
+            got = cv.for_pass(r)
+            if got is None:
+                continue
+            med, extra = got
+            spec_res.append(extra.pop("_spec_res"))
+            spec_int.append(extra.pop("_spec_int"))
+            aer_times = pd.DatetimeIndex([])        # no below-cloud AMS for in-cloud pairing
         ccn = cumulative_above(med[None, :], dnm, cut_nm, None)[0]
         band = cumulative_above(med[None, :], dnm, np.array([dnm.min(), 20.0, 70.0, 100.0, 500.0]), None)[0]
-        dts = np.abs((am.index[sel] - r.time).total_seconds())
-        rows.append({**r.to_dict(), "n_aer_s": int(sel.sum()), "aer_alt": float(np.nanmedian(am["alt"].to_numpy()[sel])),
-                     "aer_dt_s": float(np.median(dts)),
-                     "aer_dist_km": float(np.median(_km(r.lat, r.lon, am["lat"].to_numpy()[sel], am["lon"].to_numpy()[sel]))),
+        rows.append({**r.to_dict(), **extra,
                      "N_tot": band[0], "N_aitken_20_100": band[1] - band[3],
                      "N70_500": band[2] - np.nan_to_num(band[4])})
         ccn_rows.append(ccn)
         pnsd.append(med)
-        rows[-1].update(met_for_pass(met, r, am.index[sel], a))
+        rows[-1].update(met_for_pass(met, r, aer_times, a))
         wsamp.append(rows[-1].pop("_w"))
     if not rows:
-        sys.exit("No cloud pass has enough below-cloud aerosol nearby; relax --max-dt / --max-dist / --min-aer.")
+        sys.exit("No cloud pass has enough CVI and interstitial seconds; relax --cvi-dt / --cvi-dist / --min-cvi."
+                 if cv else "No cloud pass has enough below-cloud aerosol nearby; relax --max-dt / --max-dist / --min-aer.")
     d = pd.DataFrame(rows)
     t = pd.DatetimeIndex(d["time"])
     order = np.argsort(t.values)
@@ -416,6 +456,16 @@ def main():
     ccn = np.array(ccn_rows)[order]
     pnsd = np.array(pnsd)[order]
     wsamp = [wsamp[i] for i in order]
+    cvi_vars = {}
+    if cv is not None:
+        sr, si = np.array(spec_res)[order], np.array(spec_int)[order]
+        cvi_vars = {k: ("time", d[k].to_numpy(dtype=float), {"units": u, "long_name": ln}) for k, (u, ln) in CVI_OUT.items()}
+        cvi_vars.update(
+            dNdlogDp_res=(("time", "aerosol_diameter"), sr, {"units": "cm-3", "long_name": "in-cloud residual dN/dlogDp (CVI, EF-corrected)"}),
+            dNdlogDp_int=(("time", "aerosol_diameter"), si, {"units": "cm-3", "long_name": "in-cloud interstitial dN/dlogDp (isokinetic)"}),
+            CCN_res=(("time", "radius"), cumulative_above(sr, dnm, cut_nm, None), {"units": "cm-3", "long_name": "residual N(D > 2*radius)"}),
+            CCN_int=(("time", "radius"), cumulative_above(np.nan_to_num(si), dnm, cut_nm, None), {"units": "cm-3", "long_name": "interstitial N(D > 2*radius)"}))
+        CVIPairing.summary(d)
     nw = max([len(x) for x in wsamp] + [1])
     W = np.full((len(wsamp), nw), np.nan)
     for i, x in enumerate(wsamp):
@@ -429,13 +479,16 @@ def main():
               f"AMS in {have_ams} of {len(d)} passes")
     print(f"Paired passes: {len(d)} on {t.normalize().nunique()} flights; median Nd {d.Nd.median():.0f}, "
           f"median N(>100 nm) {np.nanmedian(ccn[:, np.argmin(abs(cut_nm - 100))]):.0f} cm-3; "
-          f"aerosol median {d.aer_dt_s.median() / 60:.0f} min and {d.aer_dist_km.median():.0f} km from the pass")
+          f"aerosol median {d.aer_dt_s.median() / 60:.1f} min and {d.aer_dist_km.median():.1f} km from the pass")
 
     ds = xr.Dataset(
         {"CDNC": ("time", d["Nd"].to_numpy(), {"units": "cm-3", "long_name": f"{a.nd_stat} in-cloud droplet number, {a.nd_dmin:g}-{a.nd_dmax:g} um, per cloud pass"}),
-         "CCN": (("time", "radius"), ccn, {"units": "cm-3", "long_name": f"N(D > 2*radius), {a.aer_stat} below-cloud size distribution"}),
+         "CCN": (("time", "radius"), ccn, {"units": "cm-3", "long_name": f"N(D > 2*radius), in-cloud {a.cvi_component} (CVI pairing)"
+                                           if cv else f"N(D > 2*radius), {a.aer_stat} below-cloud size distribution"}),
          "cloud_frac": ("time", np.ones(len(d)), {"units": "1", "long_name": "every row is an in-cloud pass"}),
-         "dNdlogDp": (("time", "aerosol_diameter"), pnsd, {"units": "cm-3", "long_name": f"{a.aer_stat} below-cloud dN/dlogDp"}),
+         "dNdlogDp": (("time", "aerosol_diameter"), pnsd, {"units": "cm-3", "long_name": f"in-cloud {a.cvi_component} dN/dlogDp (CVI pairing)"
+                                                            if cv else f"{a.aer_stat} below-cloud dN/dlogDp"}),
+         **cvi_vars,
          **{k: ("time", d[k].to_numpy(dtype=float)) for k in
             ["LWC", "alt", "lat", "lon", "cloud_base", "above_base", "duration_s", "n_s", "Nd_iqr_ratio",
              "n_aer_s", "aer_alt", "aer_dt_s", "aer_dist_km", "N_tot", "N_aitken_20_100", "N70_500"]},
@@ -450,7 +503,9 @@ def main():
         attrs={"site": a.site_name, "cloud_dir": os.path.abspath(a.cloud_dir), "aerosol_dir": os.path.abspath(a.aerosol_dir),
                "settings": " ".join(f"{k}={v}" for k, v in vars(a).items() if k not in ("cloud_dir", "aerosol_dir", "out", "site_name")),
                "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-               "note": "One row per near-base cloud pass; aerosol from clear-air isokinetic seconds below cloud base nearby."})
+               "note": ("One row per near-base cloud pass; aerosol in cloud, same pass: CVI residuals / enhancement factor"
+                        + (" + interstitial (isokinetic)" if a.cvi_component == "total" else "") + ", raw FIMS (aircraft_cvi.py).")
+               if cv else "One row per near-base cloud pass; aerosol from clear-air isokinetic seconds below cloud base nearby."})
     os.makedirs(os.path.dirname(os.path.abspath(a.out)) or ".", exist_ok=True)
     ds.to_netcdf(a.out, encoding={v: {"zlib": True} for v in ds.data_vars})
     print(f"Wrote {a.out}. Run: python arm_ena_nd_pnsd.py quicklook {a.out} --min-cloud-frac 0.5")
