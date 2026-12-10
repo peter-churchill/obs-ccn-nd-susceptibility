@@ -35,10 +35,21 @@ def icartt(path):
         lines = fh.read().splitlines()
     nhead = int(lines[0].split(",")[0])
     head = lines[:nhead]
-    cols = [c.strip() for c in head[-1].split(",")]
-    rows = [r.split(",") for r in lines[nhead:] if r.strip()]
-    df = pd.DataFrame(rows, columns=cols[:len(rows[0])] if len(cols) >= len(rows[0]) else None)
-    return df, head
+    rows = [[x.strip() for x in r.rstrip(",").split(",")] for r in lines[nhead:] if r.strip()]
+    ncol = pd.Series([len(r) for r in rows]).mode()[0]
+    rows = [r for r in rows if len(r) == ncol]
+    # column names: the last header line with the right number of fields (some files carry a short
+    # or extra line at the end of the header); otherwise generic names
+    cols = None
+    for ln in reversed(head[-6:]):
+        c = [x.strip() for x in ln.rstrip(",").split(",")]
+        if len(c) == ncol:
+            cols = c
+            break
+    if cols is None:
+        print(f"  note: {os.path.basename(path)}: no header line with {ncol} names; last header line = {head[-1][:120]!r}")
+        cols = ["time"] + [f"c{i}" for i in range(1, ncol)]
+    return pd.DataFrame(rows, columns=cols), head
 
 
 def flight_date(path):
@@ -86,9 +97,14 @@ def main():
         ub = pd.concat([num(U, c) for c in bins], axis=1)
         uh = pd.Series(ub.sum(axis=1, min_count=1).values, index=ut).dropna()
 
+        cpcf = sorted(cpcf, key=lambda p: (tag not in p, p))          # prefer the file of the same flight (a/b)
         C, _ = icartt(cpcf[0])
-        cA = [c for c in C.columns if re.search(r"conc_?a", c, re.I)][0]
-        cB = [c for c in C.columns if re.search(r"conc_?b", c, re.I)][0]
+        cA = [c for c in C.columns if re.search(r"conc_?a", c, re.I)]
+        cB = [c for c in C.columns if re.search(r"conc_?b", c, re.I)]
+        if not cA or not cB:
+            print(f"  note: {os.path.basename(cpcf[0])}: columns {list(C.columns)}; taking columns 1, 2 as CPC A (iso), B (CVI)")
+            cA, cB = [C.columns[1]], [C.columns[2]]
+        cA, cB = cA[0], cB[0]
         ct = to_time(C.iloc[:, 0], day).dt.floor("s")
         cpc = pd.DataFrame({"A": num(C, cA).values, "B": num(C, cB).values}, index=ct)
         cpc = cpc[~cpc.index.duplicated()]
