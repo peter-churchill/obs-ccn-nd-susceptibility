@@ -221,6 +221,9 @@ class CVIPairing:
         t_all = (R["t"][sr] if need_res else R["t"][:0]).append(I["t"][si] if need_int else I["t"][:0])
         p_all = pd.concat([R["pos"][sr] if need_res else R["pos"][:0], I["pos"][si] if need_int else I["pos"][:0]])
         dt = lambda tt: float(np.median(np.abs((tt - r.time).total_seconds()))) if len(tt) else nan   # noqa: E731
+        _w = warnings.catch_warnings()
+        _w.__enter__()
+        warnings.simplefilter("ignore", RuntimeWarning)   # unknown cut / EF (ACTIVATE) -> all-NaN medians are expected
         extra = {"n_aer_s": int(len(t_all)), "aer_alt": float(np.nanmedian(p_all["alt"])),
                  "aer_dt_s": dt(t_all),
                  "aer_dist_km": float(np.nanmedian(_km(r.lat, r.lon, p_all["lat"].to_numpy(), p_all["lon"].to_numpy()))),
@@ -231,6 +234,7 @@ class CVIPairing:
                  "Nd_above_cut": float(np.nanmean(R["nd_cut"][sr])) if np.isfinite(R["nd_cut"][sr]).any() else nan,
                  "N_res_cpc": float(np.nanmean(R["cpc"][sr])) if np.isfinite(R["cpc"][sr]).any() else nan,
                  "_spec_res": spec_r, "_spec_int": spec_i}
+        _w.__exit__(None, None, None)
         return spec, extra
 
     @staticmethod
