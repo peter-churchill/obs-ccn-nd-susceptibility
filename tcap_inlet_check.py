@@ -33,13 +33,23 @@ def icartt(path):
     """Read an ICARTT (1001) file: returns (DataFrame, header lines). Missing values -> NaN."""
     with open(path, errors="replace") as fh:
         lines = fh.read().splitlines()
-    nhead = int(lines[0].split(",")[0])
-    head = lines[:nhead]
-    rows = [[x.strip() for x in r.rstrip(",").split(",")] for r in lines[nhead:] if r.strip()]
+    # Data start: the first of 5 consecutive lines that begin with a time stamp (HH:MM:SS, YYYY-MM-DD or
+    # seconds) and have the same number of fields. The ICARTT header count is not trusted (wrong in some
+    # TCAP CPC files) and plain CSV files without an ICARTT header (pekour-cvi) work too.
+    ts = re.compile(r"^\s*(\d{1,2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}|\d+(\.\d+)?\s*,)")
+    nf = [len(ln.rstrip(",").split(",")) for ln in lines]
+    start = None
+    for i in range(len(lines) - 5):
+        if all(ts.match(lines[i + k]) and nf[i + k] == nf[i] and nf[i] >= 2 for k in range(5)):
+            start = i
+            break
+    if start is None:
+        raise SystemExit(f"{path}: could not find the start of the data")
+    head = lines[:start]
+    rows = [[x.strip() for x in r.rstrip(",").split(",")] for r in lines[start:] if r.strip()]
     ncol = pd.Series([len(r) for r in rows]).mode()[0]
     rows = [r for r in rows if len(r) == ncol]
-    # column names: the last header line with the right number of fields (some files carry a short
-    # or extra line at the end of the header); otherwise generic names
+    # column names: the last header line with the right number of fields; otherwise generic names
     cols = None
     for ln in reversed(head[-6:]):
         c = [x.strip() for x in ln.rstrip(",").split(",")]
@@ -59,9 +69,9 @@ def flight_date(path):
 
 def to_time(col, day):
     s = col.astype(str).str.strip()
-    if s.str.contains("-").any():                               # YYYY-MM-DD HH:MM:SS
-        return pd.to_datetime(s, errors="coerce")
-    if s.str.contains(":").any():                               # HH:MM:SS(.ss)
+    if s.str.match(r"\d{4}-\d{2}-\d{2}").mean() > 0.5:          # YYYY-MM-DD HH:MM:SS
+        return pd.to_datetime(s, format="mixed", errors="coerce")
+    if s.str.contains(":").mean() > 0.5:                        # HH:MM:SS(.ss)
         return day + pd.to_timedelta(s, errors="coerce")
     return day + pd.to_timedelta(pd.to_numeric(s, errors="coerce"), unit="s")   # seconds of day
 
