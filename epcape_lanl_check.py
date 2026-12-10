@@ -52,7 +52,7 @@ def read_lanl_sizer(lanl_dir, inst="SMPS"):
     t = pd.to_datetime(d["Epoch_UTC"], unit="s")
     bins = [c for c in d.columns if _isnum(c)]
     dp = np.array([float(c) for c in bins])
-    arr = d[bins].apply(pd.to_numeric, errors="coerce").to_numpy(float)
+    arr = np.array(d[bins].apply(pd.to_numeric, errors="coerce").to_numpy(float), copy=True)
     arr[arr < 0] = np.nan
     flag = pd.Series(pd.to_numeric(d[FLAG], errors="coerce").to_numpy(), index=t)
     ok = np.isfinite(arr).any(axis=1) & (np.nansum(arr, axis=1) > 0)
