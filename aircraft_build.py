@@ -73,7 +73,7 @@ import xarray as xr
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from arm_ena_nd_pnsd import RADII_NM, cumulative_above  # noqa: E402
 from aircraft_met import read_met, default_met_dir  # noqa: E402
-from aircraft_cvi import CVIPairing, CVI_OUT  # noqa: E402
+from aircraft_cvi import CVIPairing, NCARCVIPairing, CVI_OUT  # noqa: E402
 
 
 def _diam_um(ds, dim):
@@ -352,7 +352,7 @@ def main():
     ap.add_argument("--cvi-ef-min", type=float, default=1.5, help="cvi: lowest enhancement factor accepted")
     ap.add_argument("--cvi-min-bin-cover", type=float, default=0.9,
                     help="cvi: drop FIMS bins finite in fewer than this share of the in-cloud seconds")
-    ap.add_argument("--cvi-ef-max", type=float, default=50.0, help="cvi: highest enhancement factor accepted")
+    ap.add_argument("--cvi-ef-max", type=float, default=100.0, help="cvi: highest enhancement factor accepted")
     a = ap.parse_args()
     cvi = a.aerosol_pairing == "cvi"
 
@@ -387,7 +387,7 @@ def main():
     mdir_met = a.met_dir if (a.met_dir or "").lower() not in ("", "none") else default_met_dir(a.format, a.cloud_dir, a.merge_dir)
     cv = None
     if cvi:
-        cv = CVIPairing(a, c, read_aerosol, read_cloud, mdir_met)
+        cv = (NCARCVIPairing(a, c) if a.format == "ncar" else CVIPairing(a, c, read_aerosol, read_cloud, mdir_met))
         dnm = cv.dnm
     else:
         bad = (aer.to_numpy()[:, dnm >= 100] > a.max_dndlogdp).any(axis=1)

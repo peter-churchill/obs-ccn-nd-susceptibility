@@ -80,10 +80,10 @@ def _suffixes(ds, prefix):
     return sorted(v[len(prefix):] for v in ds.data_vars if v.startswith(prefix))
 
 
-def _pick(ds, prefix, override=None):
+def _pick(ds, prefix, override=None, exclude=()):
     if override:
         return override[len(prefix):] if override.startswith(prefix) else override
-    sfx = _suffixes(ds, prefix)
+    sfx = [x for x in _suffixes(ds, prefix) if not any(e in x for e in exclude)]
     if not sfx:
         return None
     return max(sfx, key=lambda s: np.isfinite(_1hz(ds[prefix + s])).sum())
@@ -122,16 +122,20 @@ def read_cloud_ncar(folder, dmin, dmax, probe="cdp", var=None):
     return c[~c.index.duplicated()]
 
 
-def read_aerosol_ncar(folder, cloud=None, clear_nd=1.0, pad_s=2, probe="uhsas", var=None):
-    """1-Hz dN/dlogDp (cm-3) on one diameter grid (nm), clear-air seconds only, with position."""
+def read_aerosol_ncar(folder, cloud=None, clear_nd=1.0, pad_s=2, probe="uhsas", var=None, exclude=()):
+    """1-Hz dN/dlogDp (cm-3) on one diameter grid (nm), clear-air seconds only, with position.
+    exclude: suffix fragments never picked automatically (e.g. "CVI": a UHSAS behind the CVI inlet)."""
     ptot, pch = AEROSOL[probe]
     frames, meta, grid = [], [], None
     for f in files_in(folder):
         with xr.open_dataset(f) as ds:
-            s = _pick(ds, pch, var)
+            s = _pick(ds, pch, var, exclude)
             if s is None:
                 print(f"  (no {pch}* in {os.path.basename(f)}; skipped)")
                 continue
+            if "CVI" in s and not var:
+                print(f"  !!! {os.path.basename(f)}: picked {pch}{s}, a UHSAS behind the CVI inlet; "
+                      f"set --ncar-aerosol-var to the wing probe")
             e, ch = _edges(ds[pch + s])
             if e is None:
                 print(f"  (no usable CellSizes on {pch}{s} in {os.path.basename(f)}; skipped)")

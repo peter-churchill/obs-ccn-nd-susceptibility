@@ -245,6 +245,86 @@ class CVIPairing:
         g = lambda k: d[k].to_numpy(float)   # noqa: E731
         print("CVI closure (1 = each droplet above the cut leaves one residual particle in the FIMS range):")
         print(f"  FIMS residual / droplets above cut: {rat(g('N_res'), g('Nd_above_cut'))}")
-        print(f"  CVI CPC / EF   / droplets above cut: {rat(g('N_res_cpc'), g('Nd_above_cut'))}")
+        print(f"  2nd count (G-1 CPC/EF; NCAR CONCUD) / droplets above cut: {rat(g('N_res_cpc'), g('Nd_above_cut'))}")
         print(f"  droplets above cut / pass CDNC:     {rat(g('Nd_above_cut'), g('Nd'))}")
         print(f"  residual / total (res + int):       {rat(g('N_res'), g('N_res') + np.nan_to_num(g('N_int')))}")
+
+def _ncar_series(folder, names):
+    """1-Hz series of RAF scalar variables (missing -> NaN), all flights, indexed by second."""
+    from ncar_reader import files_in, _1hz
+    parts = []
+    for f in files_in(folder):
+        with xr.open_dataset(f) as ds:
+            t = pd.DatetimeIndex(ds["Time"].values).floor("s")
+            parts.append(pd.DataFrame({n: (_1hz(ds[n]) if n in ds else np.full(len(t), np.nan)) for n in names}, index=t))
+    s = pd.concat(parts).sort_index()
+    return s[~s.index.duplicated()]
+
+
+class NCARCVIPairing(CVIPairing):
+    """NSF/NCAR GV/C-130 CVI (RAF LRT files, e.g. SOCRATES): UHSAS behind the CVI (CUHSAS_CVIU) / CVCFACT as the
+    residuals; the wing UHSAS in cloud as the interstitial; the CVI inlet in total mode (CVINLET == 1) in cloud
+    is the total directly and is used as residual + interstitial would be (stored with the interstitial
+    seconds' count left at 0). Cut size = 2 x CVRAD. Second residual count for the closure: CONCUD (NCAR's
+    "UHSAS CVI Drop Concentration")."""
+
+    def __init__(self, a, c, read_cloud_unused=None, *_):
+        from ncar_reader import read_aerosol_ncar, read_cloud_ncar
+        self.a = a
+        st = _ncar_series(a.aerosol_dir, ["CVINLET", "CVIFLAG", "CVCFACT", "CVRAD", "UFLAG_CVIU", "CONCUD", "CONCU_CVIU"])
+        ok = st["CONCUD"].gt(0) & st["CONCU_CVIU"].gt(0) & st["CVCFACT"].gt(0)
+        if ok.sum() > 30:
+            print(f"CVI (NCAR): CONCU_CVIU / CONCUD median {np.median(st.CONCU_CVIU[ok] / st.CONCUD[ok]):.1f} vs CVCFACT "
+                  f"median {st.CVCFACT[ok].median():.1f} (equal: CONCUD = CONCU_CVIU / CVCFACT)")
+        Rx, Rm, dnm = read_aerosol_ncar(a.aerosol_dir, cloud=None, probe="uhsas", var="CUHSAS_CVIU")
+        Ix, Im, dni = read_aerosol_ncar(a.aerosol_dir, cloud=None, probe="uhsas", var=a.ncar_aerosol_var, exclude=("CVI",))
+        if len(dni) != len(dnm) or not np.allclose(dni, dnm, rtol=0.02):
+            Ix = pd.DataFrame([np.interp(np.log10(dnm), np.log10(dni), r, left=np.nan, right=np.nan) for r in Ix.to_numpy()],
+                              index=Ix.index)
+        self.dnm = dnm
+        for X in (Rx, Ix):
+            X.index = X.index.floor("s")
+        Rx, Ix = Rx[~Rx.index.duplicated()], Ix[~Ix.index.duplicated()]
+
+        ic = (c["Nd"] >= a.min_nd) & (c["LWC"] >= a.min_lwc)
+        ic.index = ic.index.floor("s")
+        ic = ic[~ic.index.duplicated()].astype(float)
+        incl = lambda idx: np.all([ic.reindex(idx + pd.Timedelta(seconds=k)).fillna(0.0).to_numpy() > 0   # noqa: E731
+                                   for k in range(-a.cvi_cloud_pad, a.cvi_cloud_pad + 1)], axis=0)
+        inlet = st["CVINLET"].round()
+        brk = (inlet.diff() != 0) | (st.index.to_series().diff().dt.total_seconds() != 1)
+        age = inlet.groupby(brk.cumsum().to_numpy()).cumcount().to_numpy()
+        steady = pd.Series(age >= a.cvi_settle, index=st.index)
+        ef = st["CVCFACT"]
+        res_ok = ((inlet == 0) & (st["CVIFLAG"] == 1) & (st["UFLAG_CVIU"] == 1) & steady
+                  & (ef >= a.cvi_ef_min) & (ef <= a.cvi_ef_max))
+        tot_ok = (inlet == 1) & steady
+        pos = c[["alt", "lat", "lon"]].copy()
+        pos.index = pos.index.floor("s")
+        pos = pos[~pos.index.duplicated()]
+        big = dnm >= 100
+        self.parts = {}
+        tr = Rx.index[incl(Rx.index) & res_ok.reindex(Rx.index).fillna(False).to_numpy(bool)]
+        X = Rx.reindex(tr).to_numpy() / ef.reindex(tr).to_numpy()[:, None]
+        g = np.isfinite(X).any(axis=1) & ~(X[:, big] > a.max_dndlogdp).any(axis=1)
+        tr, X = tr[g], X[g]
+        self.parts["res"] = {"t": tr, "X": X, "pos": pos.reindex(tr), "ef": ef.reindex(tr).to_numpy(),
+                             "cut": 2.0 * st["CVRAD"].reindex(tr).to_numpy(), "cpc": st["CONCUD"].reindex(tr).to_numpy()}
+        ti = Ix.index[incl(Ix.index)]
+        XI = Ix.reindex(ti).to_numpy()
+        g = np.isfinite(XI).any(axis=1) & ~(XI[:, big] > a.max_dndlogdp).any(axis=1)
+        self.parts["int"] = {"t": ti[g], "X": XI[g], "pos": pos.reindex(ti[g])}
+        tt = Rx.index[incl(Rx.index) & tot_ok.reindex(Rx.index).fillna(False).to_numpy(bool)]
+        self.n_total_mode = len(tt)
+        r_, i_ = self.parts["res"], self.parts["int"]
+        self.cut = float(np.nanmedian(r_["cut"])) if len(r_["t"]) else np.nan
+        print(f"CVI pairing (NCAR): {len(r_['t'])} residual s (CVINLET 0, CVIFLAG 1, UFLAG ok, in cloud; median EF "
+              f"{np.nanmedian(r_['ef']) if len(r_['t']) else np.nan:.1f}, cut diameter {self.cut:.1f} um), "
+              f"{len(i_['t'])} in-cloud wing-UHSAS s (interstitial), {self.n_total_mode} in-cloud s in total mode (not used)")
+        if np.isfinite(self.cut):
+            cc = read_cloud_ncar(a.cloud_dir, self.cut, a.nd_dmax, probe=a.ncar_cloud_probe, var=a.ncar_cloud_var)
+            cc.index = cc.index.floor("s")
+            cc = cc[~cc.index.duplicated()]
+            r_["nd_cut"] = cc["Nd"].reindex(r_["t"]).to_numpy()
+        else:
+            r_["nd_cut"] = np.full(len(r_["t"]), np.nan)
