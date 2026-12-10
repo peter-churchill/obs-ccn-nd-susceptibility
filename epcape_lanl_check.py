@@ -55,7 +55,15 @@ def read_lanl_sizer(lanl_dir, inst="SMPS"):
     arr = np.array(d[bins].apply(pd.to_numeric, errors="coerce").to_numpy(float), copy=True)
     arr[arr < 0] = np.nan
     flag = pd.Series(pd.to_numeric(d[FLAG], errors="coerce").to_numpy(), index=t)
-    ok = np.isfinite(arr).any(axis=1) & (np.nansum(arr, axis=1) > 0)
+    data = np.isfinite(arr).any(axis=1)
+    # bins empty in many scans (the top bins after the post-maintenance re-binning) make N(>D) NaN in
+    # cumulative_above: keep bins present in >= 90% of the scans that have data, then whole scans only
+    frac = np.isfinite(arr[data]).mean(axis=0)
+    kb = frac >= 0.9
+    arr, dp = arr[:, kb], dp[kb]
+    ok = data & np.isfinite(arr).all(axis=1) & (np.nansum(arr, axis=1) > 0)
+    print(f"LANL {inst}: {data.sum()} scans with data; kept {kb.sum()} of {len(kb)} bins ({dp[0]:.0f}-{dp[-1]:.0f} nm); "
+          f"{ok.sum()} complete scans")
     return pd.DataFrame(arr[ok], index=t[ok], columns=dp), dp, flag[ok]
 
 
@@ -120,9 +128,12 @@ def part1(a, fm, smps, dp, sflag, cpc):
     c = cpc.copy()
     c["t5"] = c.index.floor("5min")
     g = c.groupby("t5").agg(N=("N", "median"), fon=("flag", "mean"), n=("N", "count"))
-    g = g[(g.fon >= 0.99) & (g.n >= 20)]
+    g = g[(g.fon >= 0.95) & (g.n >= 10)]          # the CPC has no data for ~2/3 of the CVI time; >= 10 of 30 rows
     C = g.join(cloud[["N9", "Nd", "ED", "LWC"]], how="inner").dropna()
-    print(f"\n(b) CPC 5-min samples fully on the CVI: {len(g)}; in cloud (LWC >= {a.lwc_cloud}, N9 > {a.min_n9}): {len(C)}")
+    w = g.join(fm[["LWC", "N9"]], how="left")
+    print(f"\n(b) CPC 5-min samples on the CVI (>= 95% of rows, >= 10 valid): {len(g)}; FM-120 LWC there: "
+          f">= {a.lwc_cloud}: {(w.LWC >= a.lwc_cloud).sum()}, 0.01-{a.lwc_cloud}: {((w.LWC >= 0.01) & (w.LWC < a.lwc_cloud)).sum()}, "
+          f"< 0.01: {(w.LWC < 0.01).sum()}, missing: {w.LWC.isna().sum()}; in cloud with N9 > {a.min_n9}: {len(C)}")
     if len(C):
         C["EF_emp"] = C.N / C.N9
         print(f"    empirical EF   = CPC_CVI / N9              {q(C.EF_emp)}")
@@ -208,12 +219,18 @@ def part2(a, fm, smps, dp, sflag):
         L = pd.DataFrame(cumulative_above(off.to_numpy(), dp, np.array([50.0, 100.0, 200.0])), index=off.index,
                          columns=["c0", "c1", "c2"])
         s10 = s[["c0", "c1", "c2"]].groupby(s.index.floor("10min")).mean()
+        # clear air at the FM-120 too (the SEMS samples partly through the CVI in cloud, unflagged)
+        s10 = s10[(fm.LWC.reindex(s10.index, method="nearest", tolerance=pd.Timedelta("5min")) < a.lwc_clear).fillna(False).to_numpy()]
         j = L.join(s10, rsuffix="_sems", how="inner").dropna()
-        print(f"\nLANL SMPS vs SEMS, same 10-min interval, clear air, CVI off: {len(j)} intervals")
-        for c, d in (("c0", 50), ("c1", 100), ("c2", 200)):
-            if len(j):
-                r = np.corrcoef(np.log(j[c].clip(lower=1e-3)), np.log(j[c + "_sems"].clip(lower=1e-3)))[0, 1]
-                print(f"    N(>{d} nm) LANL / SEMS  {q(j[c] / j[c + '_sems'])}   r(log) {r:.2f}")
+        jh = j.groupby(j.index.floor("1h")).mean()
+        jh = jh[j.groupby(j.index.floor("1h")).size().reindex(jh.index) >= 3]
+        for lab, J in (("10-min intervals", j), ("hourly means (>= 3 intervals)", jh)):
+            print(f"\nLANL SMPS vs SEMS, clear air (LANL CVI off, FM-120 LWC < {a.lwc_clear}), {lab}: {len(J)}")
+            for c, d in (("c0", 50), ("c1", 100), ("c2", 200)):
+                J2 = J[(J[c] > 0) & (J[c + "_sems"] > 0)]
+                if len(J2) > 5:
+                    r = np.corrcoef(np.log(J2[c]), np.log(J2[c + "_sems"]))[0, 1]
+                    print(f"    N(>{d} nm) LANL / SEMS  {q(J2[c] / J2[c + '_sems'])}   r(log) {r:.2f}")
 
 
 def main(argv=None):
