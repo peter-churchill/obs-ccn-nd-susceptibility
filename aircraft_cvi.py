@@ -216,8 +216,8 @@ class CVIPairing:
             spec_r = np.nanmean(R["X"][sr], axis=0) if sr.sum() >= a.min_cvi else np.full(len(self.dnm), np.nan)
             spec_i = np.nanmean(I["X"][si], axis=0) if si.sum() >= a.min_cvi else np.full(len(self.dnm), np.nan)
         spec = {"total": spec_r + spec_i, "residual": spec_r, "interstitial": spec_i}[a.cvi_component]
-        tot = lambda s: float(cumulative_above(s[None, :], self.dnm, np.array([self.dnm.min()]), None)[0][0]) \
-            if np.isfinite(s).any() else nan                                                    # noqa: E731
+        tot = lambda s: float(cumulative_above(np.nan_to_num(s)[None, :], self.dnm, np.array([self.dnm.min()]), None)[0][0]) \
+            if np.isfinite(s).any() else nan          # noqa: E731  (an empty edge bin, e.g. the wing UHSAS's lowest, counts as 0)
         t_all = (R["t"][sr] if need_res else R["t"][:0]).append(I["t"][si] if need_int else I["t"][:0])
         p_all = pd.concat([R["pos"][sr] if need_res else R["pos"][:0], I["pos"][si] if need_int else I["pos"][:0]])
         dt = lambda tt: float(np.median(np.abs((tt - r.time).total_seconds()))) if len(tt) else nan   # noqa: E731
