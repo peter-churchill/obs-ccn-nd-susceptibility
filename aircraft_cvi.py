@@ -328,3 +328,110 @@ class NCARCVIPairing(CVIPairing):
             r_["nd_cut"] = cc["Nd"].reindex(r_["t"]).to_numpy()
         else:
             r_["nd_cut"] = np.full(len(r_["t"]), np.nan)
+
+
+class ActivateCVIPairing(CVIPairing):
+    """NASA ACTIVATE (HU-25 Falcon, LARGE): the LAS (94-3490 nm, dry) sits on a sampling line switched between the
+    isokinetic inlet and a Brechtel 1204 CVI (LAS header; InletFlag_LARGE: 0 = all instruments on the isokinetic
+    inlet, 1 = some on the CVI). Checked 2026-12-10: with InletFlag 1 in clear air the LAS reads a median of
+    14 cm-3 against 369 on the isokinetic inlet, so it does switch; the SMPS (3-94 nm) is not on the switched line,
+    so both spectra here are LAS only and N(>D) starts at ~94 nm.
+
+        residual     = LAS while InletFlag == 1, in cloud, / --activate-cvi-ef
+        interstitial = LAS while InletFlag == 0, in cloud
+
+    No enhancement factor is distributed. In cloud, LAS(>94 nm) on the CVI / FCDP Nd had a median of 1.24
+    (30-s medians, IQR 0.67-2.57), i.e. the file already looks EF-corrected, so --activate-cvi-ef defaults to 1;
+    the closure printed at the end is the check. The CVI cut size is not in the files: give --cvi-cut-um to
+    compare residuals with FCDP droplets above the cut; without it Nd_above_cut is all FCDP droplets (3-50 um).
+    Concentrations are taken to ambient by dividing by stdPT (as activate_reader), unless --activate-stp.
+    """
+
+    def __init__(self, a, c, *_):
+        from activate_reader import latest, _edges, read_cloud_activate
+        from icartt import read_ict, read_header
+        self.a = a
+        mdir = a.merge_dir or os.path.join(os.path.dirname(os.path.normpath(a.cloud_dir)), "merge")
+        las = latest(a.aerosol_dir, "ACTIVATE-LARGE-LAS_HU25_*.ict")
+        inl = {**latest(a.aerosol_dir, "ACTIVATE-LARGE-INLETFLAG_HU25_*.ict"),
+               **latest(a.aerosol_dir, "ACTIVATE-LARGE-InletFlag_HU25_*.ict")}
+        X_parts, F_parts, dnm, n_noflag = [], [], None, 0
+        for flight, f in las.items():
+            if flight not in inl:
+                n_noflag += 1
+                continue
+            _, h = read_header(f)
+            lo, up = _edges(h, "Lower Bounds:", "Upper Bounds:")
+            d = np.sqrt(lo * up)
+            if dnm is None:
+                dnm = d
+            elif len(d) != len(dnm) or not np.allclose(d, dnm, rtol=0.01):
+                print(f"  ACTIVATE CVI: {flight} has a different LAS grid, skipped")
+                continue
+            L = read_ict(f)
+            cols = [k for k in L.columns if k.startswith("LAS_Bin")]
+            v = np.array(L[cols].to_numpy(float), copy=True)
+            if not a.activate_stp:
+                v = v / L["stdPT"].to_numpy(float)[:, None]
+            X = pd.DataFrame(v, index=L.index.floor("s"))
+            fl = read_ict(inl[flight]).iloc[:, 1]
+            fl.index = fl.index.floor("s")
+            X_parts.append(X[~X.index.duplicated()])
+            F_parts.append(fl[~fl.index.duplicated()])
+        if dnm is None:
+            sys.exit("ACTIVATE CVI: no flight has both a LAS and an InletFlag file.")
+        X = pd.concat(X_parts).sort_index()
+        X = X[~X.index.duplicated()]
+        flag = pd.concat(F_parts).sort_index()
+        flag = flag[~flag.index.duplicated()].reindex(X.index)
+        self.dnm = dnm
+
+        ic = (c["Nd"] >= a.min_nd) & (c["LWC"] >= a.min_lwc)
+        ic.index = ic.index.floor("s")
+        ic = ic[~ic.index.duplicated()].astype(float)
+        incl = np.all([ic.reindex(X.index + pd.Timedelta(seconds=k)).fillna(0.0).to_numpy() > 0
+                       for k in range(-a.cvi_cloud_pad, a.cvi_cloud_pad + 1)], axis=0)
+        code = flag.fillna(-9)
+        brk = (code.diff() != 0) | (X.index.to_series().diff().dt.total_seconds() != 1)
+        age = code.groupby(brk.cumsum().to_numpy()).cumcount().to_numpy()
+        steady = age >= a.cvi_settle
+        res = incl & steady & (flag == 1).to_numpy()
+        itl = incl & steady & (flag == 0).to_numpy()
+
+        pos = c[["alt", "lat", "lon"]].copy()
+        pos.index = pos.index.floor("s")
+        pos = pos[~pos.index.duplicated()]
+        big = dnm >= 100
+        ef = float(a.activate_cvi_ef)
+        cut = float(a.cvi_cut_um) if a.cvi_cut_um else np.nan
+        self.parts = {}
+        for key, m, scale in (("res", res, ef), ("int", itl, 1.0)):
+            t = X.index[m]
+            V = X.to_numpy()[m] / scale
+            good = np.isfinite(V).any(axis=1) & ~(V[:, big] > a.max_dndlogdp).any(axis=1)
+            t, V = t[good], V[good]
+            part = {"t": t, "X": V, "pos": pos.reindex(t)}
+            if key == "res":
+                part.update(ef=np.full(len(t), ef), cut=np.full(len(t), cut), cpc=np.full(len(t), np.nan))
+            self.parts[key] = part
+        r_, i_ = self.parts["res"], self.parts["int"]
+        allx = np.vstack([r_["X"], i_["X"]])
+        fin = np.isfinite(allx).mean(axis=0) if len(allx) else np.ones(len(dnm))
+        keep = fin >= a.cvi_min_bin_cover
+        if (~keep).any():
+            print(f"CVI pairing (ACTIVATE): dropped LAS bins {np.round(dnm[~keep]).astype(int).tolist()} nm "
+                  f"(finite in < {a.cvi_min_bin_cover:.0%} of in-cloud seconds)")
+            self.dnm = dnm[keep]
+            for part in (r_, i_):
+                part["X"] = part["X"][:, keep]
+        self.cut = cut
+        print(f"CVI pairing (ACTIVATE): {len(las)} LAS flights, {n_noflag} without InletFlag skipped; "
+              f"{len(r_['t'])} residual s (InletFlag 1, in cloud, steady >= {a.cvi_settle} s; / EF {ef:g}), "
+              f"{len(i_['t'])} interstitial s (InletFlag 0, in cloud); LAS {self.dnm.min():.0f}-{self.dnm.max():.0f} nm, "
+              f"{'ambient' if not a.activate_stp else 'STP'}; CVI cut "
+              + (f"{cut:g} um (given)" if np.isfinite(cut) else "unknown -> Nd_above_cut = all FCDP droplets"))
+        cc = read_cloud_activate(a.cloud_dir, cut if np.isfinite(cut) else a.nd_dmin, a.nd_dmax, mdir)
+        cc.index = cc.index.floor("s")
+        cc = cc[~cc.index.duplicated()]
+        r_["nd_cut"] = cc["Nd"].reindex(r_["t"]).to_numpy()
+

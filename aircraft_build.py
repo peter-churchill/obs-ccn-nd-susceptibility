@@ -31,7 +31,7 @@ also gets what a parcel model needs (see aircraft_met.py):
  8. ams_org/so4/nh4/no3/chl [ug m-3, as stored]: median over the same below-cloud seconds as the aerosol,
     when the campaign has an AMS and at least --min-ams of those seconds have valid AMS data.
 
-With --aerosol-pairing cvi (ARM G-1 only; see aircraft_cvi.py) the aerosol of a pass is instead taken in cloud,
+With --aerosol-pairing cvi (ARM G-1, NCAR RAF, NASA ACTIVATE; see aircraft_cvi.py) the aerosol of a pass is instead taken in cloud,
 in the same air, as in Virtanen et al. (2025): droplet residuals from the CVI inlet (raw FIMS / enhancement factor)
 plus the interstitial FIMS from the isokinetic inlet, within --cvi-dt s and --cvi-dist km of the pass; steps 4 and 8
 are skipped and a residual-number closure check is stored per pass.
@@ -73,7 +73,7 @@ import xarray as xr
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from arm_ena_nd_pnsd import RADII_NM, cumulative_above  # noqa: E402
 from aircraft_met import read_met, default_met_dir  # noqa: E402
-from aircraft_cvi import CVIPairing, NCARCVIPairing, CVI_OUT  # noqa: E402
+from aircraft_cvi import CVIPairing, NCARCVIPairing, ActivateCVIPairing, CVI_OUT  # noqa: E402
 
 
 def _diam_um(ds, dim):
@@ -337,7 +337,7 @@ def main():
                     help="ACTIVATE: keep aerosol at STP instead of converting to ambient")
     ap.add_argument("--aerosol-pairing", choices=["below", "cvi"], default="below",
                     help="below: clear-air isokinetic aerosol below cloud base (default); cvi: in-cloud residuals (CVI) "
-                         "+ interstitial aerosol in the same pass, ARM G-1 only (aircraft_cvi.py)")
+                         "+ interstitial aerosol in the same pass; ARM G-1, NCAR RAF (--format ncar) or ACTIVATE (--format activate)")
     ap.add_argument("--fims-dir", default=None, help="cvi: raw FIMS folder (default <campaign>/*aaffimsF1.b1)")
     ap.add_argument("--cvi-dir", default=None,
                     help="cvi: inlet state folder (default <campaign>/*aafinletcviF1.c1, else the merged met file)")
@@ -353,6 +353,11 @@ def main():
     ap.add_argument("--cvi-min-bin-cover", type=float, default=0.9,
                     help="cvi: drop FIMS bins finite in fewer than this share of the in-cloud seconds")
     ap.add_argument("--cvi-ef-max", type=float, default=100.0, help="cvi: highest enhancement factor accepted")
+    ap.add_argument("--activate-cvi-ef", type=float, default=1.0,
+                    help="cvi, ACTIVATE: factor the LAS residuals are divided by (no EF is distributed; the in-cloud "
+                         "closure suggests the LAS file is already corrected, so 1)")
+    ap.add_argument("--cvi-cut-um", type=float, default=None,
+                    help="cvi, ACTIVATE: CVI cut diameter (um) for the droplets-above-cut closure (not in the files)")
     a = ap.parse_args()
     cvi = a.aerosol_pairing == "cvi"
 
@@ -360,8 +365,9 @@ def main():
         from activate_reader import read_cloud_activate, read_aerosol_activate
         mdir = a.merge_dir or os.path.join(os.path.dirname(os.path.normpath(a.cloud_dir)), "merge")
         c = read_cloud_activate(a.cloud_dir, a.nd_dmin, a.nd_dmax, mdir)
-        aer, am, dnm = read_aerosol_activate(a.aerosol_dir, mdir, cloud=c if a.clear_nd > 0 else None,
-                                             clear_nd=a.clear_nd, stp=a.activate_stp)
+        if not cvi:
+            aer, am, dnm = read_aerosol_activate(a.aerosol_dir, mdir, cloud=c if a.clear_nd > 0 else None,
+                                                 clear_nd=a.clear_nd, stp=a.activate_stp)
     elif a.format in ("naames", "camp2ex"):
         from larc_reader import read_cloud_larc, read_aerosol_larc, CAMPAIGNS
         mdir = a.merge_dir or os.path.join(os.path.dirname(os.path.normpath(a.cloud_dir)), CAMPAIGNS[a.format]["nav_dir"])
@@ -387,7 +393,8 @@ def main():
     mdir_met = a.met_dir if (a.met_dir or "").lower() not in ("", "none") else default_met_dir(a.format, a.cloud_dir, a.merge_dir)
     cv = None
     if cvi:
-        cv = (NCARCVIPairing(a, c) if a.format == "ncar" else CVIPairing(a, c, read_aerosol, read_cloud, mdir_met))
+        cv = (NCARCVIPairing(a, c) if a.format == "ncar" else ActivateCVIPairing(a, c) if a.format == "activate"
+              else CVIPairing(a, c, read_aerosol, read_cloud, mdir_met))
         dnm = cv.dnm
     else:
         bad = (aer.to_numpy()[:, dnm >= 100] > a.max_dndlogdp).any(axis=1)
@@ -507,7 +514,8 @@ def main():
                "settings": " ".join(f"{k}={v}" for k, v in vars(a).items() if k not in ("cloud_dir", "aerosol_dir", "out", "site_name")),
                "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                "note": ("One row per near-base cloud pass; aerosol in cloud, same pass: CVI residuals / enhancement factor"
-                        + (" + interstitial (isokinetic)" if a.cvi_component == "total" else "") + ", raw FIMS (aircraft_cvi.py).")
+                        + (" + interstitial (isokinetic)" if a.cvi_component == "total" else "")
+                        + (", LAS on the switched line (aircraft_cvi.ActivateCVIPairing)." if a.format == "activate" else ", raw FIMS (aircraft_cvi.py)."))
                if cv else "One row per near-base cloud pass; aerosol from clear-air isokinetic seconds below cloud base nearby."})
     os.makedirs(os.path.dirname(os.path.abspath(a.out)) or ".", exist_ok=True)
     ds.to_netcdf(a.out, encoding={v: {"zlib": True} for v in ds.data_vars})
