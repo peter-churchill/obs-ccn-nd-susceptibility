@@ -40,7 +40,8 @@ def icartt(path):
     nf = [len(ln.rstrip(",").split(",")) for ln in lines]
     start = None
     for i in range(len(lines) - 5):
-        if all(ts.match(lines[i + k]) and nf[i + k] == nf[i] and nf[i] >= 2 for k in range(5)):
+        if all(ts.match(lines[i + k]) and nf[i + k] == nf[i] and nf[i] >= 2
+               and re.match(r"^\s*-?\d", lines[i + k].split(",")[1]) for k in range(5)):
             start = i
             break
     if start is None:
@@ -49,8 +50,21 @@ def icartt(path):
     rows = [[x.strip() for x in r.rstrip(",").split(",")] for r in lines[start:] if r.strip()]
     ncol = pd.Series([len(r) for r in rows]).mode()[0]
     rows = [r for r in rows if len(r) == ncol]
-    # column names: the last header line with the right number of fields; otherwise generic names
+    # column names: ICARTT variable list (the NV "name,unit" lines after the missing-value line) if it
+    # fits; else the last header line with the right number of fields; else generic names
     cols = None
+    for j in range(len(head) - 1):
+        if re.match(r"^\s*-9999", head[j]) and j >= 2 and head[j - 2].strip().isdigit():
+            nv = int(head[j - 2].strip())
+            names = [h.split(",")[0].strip() for h in head[j + 1:j + 1 + nv]]
+            if len(names) == nv and nv >= ncol - 1:
+                cols = ["time"] + names[:ncol - 1]
+            elif len(names) == nv:
+                cols = ["time"] + names + [f"extra{k}" for k in range(ncol - 1 - nv)]
+                print(f"  note: {os.path.basename(path)}: {nv} ICARTT variables but {ncol - 1} data columns; extras named extra*")
+            break
+    if cols is not None:
+        return pd.DataFrame(rows, columns=cols), head
     for ln in reversed(head[-6:]):
         c = [x.strip() for x in ln.rstrip(",").split(",")]
         if len(c) == ncol:
@@ -106,6 +120,9 @@ def main():
         ut = to_time(U.iloc[:, 0], day)
         ub = pd.concat([num(U, c) for c in bins], axis=1)
         uh = pd.Series(ub.sum(axis=1, min_count=1).values, index=ut).dropna()
+        uh = uh[~uh.index.duplicated()].sort_index()
+        if f == uf[0]:
+            print(f"  UHSAS: summing {len(bins)} size bins ({bins[0]}-{bins[-1]} um); other columns: {[c for c in U.columns[1:] if c not in bins]}")
 
         cpcf = sorted(cpcf, key=lambda p: (tag not in p, p))          # prefer the file of the same flight (a/b)
         C, _ = icartt(cpcf[0])
@@ -117,12 +134,12 @@ def main():
         cA, cB = cA[0], cB[0]
         ct = to_time(C.iloc[:, 0], day).dt.floor("s")
         cpc = pd.DataFrame({"A": num(C, cA).values, "B": num(C, cB).values}, index=ct)
-        cpc = cpc[~cpc.index.duplicated()]
+        cpc = cpc[~cpc.index.duplicated()].sort_index()
 
         V, _ = icartt(cvif[0])
         vt = to_time(V.iloc[:, 0], day)
         ef = pd.Series(num(V, [c for c in V.columns if c.lower().startswith("e_f")][0]).values, index=vt)
-        ef = ef[~ef.index.duplicated()]
+        ef = ef[~ef.index.duplicated()].sort_index()
 
         s = cpc.join(ef.rename("ef"), how="left")
         s["on"] = (s.ef > 1) & (s.B > CPC_B_ON)
@@ -147,8 +164,8 @@ def main():
             aft = s.loc[ts + pd.Timedelta(seconds=SKIP):ts + pd.Timedelta(seconds=SKIP + WIN)]
             if len(bef) < WIN * 0.8 or len(aft) < WIN * 0.8 or bef.on.mean() != 1 - new or aft.on.mean() != new:
                 continue
-            ub_ = uh.loc[bef.index[0]:bef.index[-1]].median()
-            ua_ = uh.loc[aft.index[0]:aft.index[-1]].median()
+            ub_ = uh[(uh.index >= bef.index[0]) & (uh.index <= bef.index[-1])].median()
+            ua_ = uh[(uh.index >= aft.index[0]) & (uh.index <= aft.index[-1])].median()
             trans.append((new, ua_ / ub_, aft.A.median() / bef.A.median(),
                           aft.B.median() / max(bef.B.median(), 0.1)))
 
