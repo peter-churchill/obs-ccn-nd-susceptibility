@@ -56,6 +56,15 @@ interstitial). With a CVI and an isokinetic (interstitial) inlet, per cloud pass
 | EPCAPE LANL (Mt Soledad GCVI, 20 Oct - 4 Dec 2023) | OUT (2026-12-10, epcape_lanl_check.py / epcape_lanl_diag.py). Time base OK (CVI-on vs FM-120 cloud peaks at lag 0) but only 31% of CVI-on s are in FM-120 cloud. SMPS 15-495 nm usable (top bins missing in ~20% of scans). Residual closure on 45 in-cloud SMPS scans: raw N_res/N9 = 1.21 (IQR 0.99-2.62) -> with the stated EF 6.7 only 0.18: either already corrected or the SMPS undercounts. CPC on the CVI: 2/3 of rows NaN; the valid CVI rows are all at FM-120 LWC < 0.05 -> no CPC closure. LANL SMPS vs SEMS in clear air (FM-120 LWC < 0.01): 0.6x, r(log) only 0.27 even on hourly means -> one of the two sizers is suspect. Clear-air pairing: 11 cloudy hours in the window, 5 matched -> too few. Does not settle the Petters EF |
 | SAIL | ARM CVI listing is a satellite product only; no in-situ CVI -> dropped |
 
+## Residual count instead of residual sizes? (ace_ena_count_vs_sized.py, 2026-12-11)
+Tested on ACE-ENA (142 common passes): total = interstitial(>D) + residual COUNT, vs the sized total.
+- Residuals are not all large: share of residual number below D = 0.32 (50 nm), 0.52 (100 nm), 0.74 (150 nm), medians.
+- S(100): sized 0.67 [0.17, 0.94]; count FIMS 0.20; count CVI CPC/EF 0.32; FCDP droplets above cut 1.13 (Nd on both axes).
+- D_Delta: sized 109 [90, 126] nm; count versions 214-217 nm or no crossing.
+- -> a count cannot stand in for the residual spectrum at any D >= 50 nm: CHAPS / TCAP / CACTI stay below-cloud pairing only.
+- Open: 32% of FIMS residuals below 50 nm is more than activation would give; small-particle carry-over or droplet breakup in
+  the CVI (Pekour & Cziczo) would bias the sized total too.
+
 ## Open issues
 - ARM Live rejects the token for user pchurchill (fresh token too); support email drafted. Data Discovery orders + wget still work.
 - ISDAC (2008, NSA, non-G-1 aircraft, mixed-phase): parked 2026-12-10, come back to it. Ice residuals threaten requirements 4 and 6.
