@@ -164,6 +164,9 @@ def read_aerosol_tcap(aerosol_dir, nav_dir, cloud=None, clear_nd=1.0, pad_s=2, b
         dlog = np.log10(up / lo)
         form, rb, rd = _per_bin_or_dlog(b, num, dlog, "UHSAS")
         checks.append((fl, form, rb, rd))
+        if form is None:                                 # no usable total column: AAF a1/a2 files store dN per bin
+            print(f"  {fl}: no usable total to check the bin units against; taking them as per-bin counts")
+            form = "bin"
         dnd = b / dlog[None, :] if form == "bin" else b
         g = np.sqrt(lo * up) * 1000.0
         if grid is None:
