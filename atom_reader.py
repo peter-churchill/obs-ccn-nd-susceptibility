@@ -21,6 +21,7 @@ Aerosol: each 60-s record is spread over the 60 seconds around its time stamp, s
 indicator is 1-4 anywhere within 90 s of its stamp (the minute average would contain cloud). The droplet-number
 mask of aircraft_build (--clear-nd) is not used for ATom: over the ocean the CAPS 1-50 um count holds coarse sea
 salt in clear air. Values are converted from STP to ambient with the record's own T and p (--activate-stp keeps STP).
+Records whose spectrum integrates to < 1 cm-3 are fill records (all bins 0) and are dropped.
 """
 import glob
 import os
@@ -90,7 +91,10 @@ def read_aerosol_atom(aerosol_dir, cloud=None, stp=False, max_alt=5000.0, pad_s=
     print(f"Aerosol: ATom 60-s merged AMP spectrum, {len(dnm)} bins {dnm[0]:.1f} nm - {dnm[-1] / 1000:.0f} um, dry; "
           f"{len(t)} records, {np.isfinite(X).any(axis=1).sum()} with a spectrum; time stamps on the full minute "
           f"{np.mean(sec == 0):.0%} (taken as the record centre, +/- 30 s)")
-    keep = np.isfinite(X).any(axis=1) & (alt < max_alt)
+    ntot = np.nansum(X * np.gradient(np.log10(dnm))[None, :], axis=1)
+    empty = np.isfinite(X).any(axis=1) & ~(ntot >= 1.0)      # all-zero spectra (fill records, e.g. 1 Oct 2017)
+    print(f"  {int(empty.sum())} records with a spectrum totalling < 1 cm-3 (all zeros) dropped")
+    keep = np.isfinite(X).any(axis=1) & ~empty & (alt < max_alt)
     if not stp:
         f_amb = (P / 1013.25) * (273.15 / T)
         bad = ~np.isfinite(f_amb)
