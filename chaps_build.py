@@ -45,7 +45,8 @@ ap.add_argument("--nd-dmin", type=float, default=2.0)
 ap.add_argument("--nd-dmax", type=float, default=50.0)
 ap.add_argument("--min-nd", type=float, default=10.0)
 ap.add_argument("--min-lwc", type=float, default=0.05)
-ap.add_argument("--clear-nd", type=float, default=1.0)
+ap.add_argument("--clear-nd", type=float, default=10.0, help="clear air: CAS Nd below this (cm-3) and LWC < --clear-lwc; the CAS reads 2-4 cm-3 of haze/coarse particles below base, so 1 removes every below-cloud scan")
+ap.add_argument("--clear-lwc", type=float, default=0.01)
 ap.add_argument("--gap", type=float, default=5.0)
 ap.add_argument("--seg-min", type=int, default=10)
 ap.add_argument("--min-scans", type=int, default=3, help="DMA scans (or 30 x PCASP seconds) needed in the bc leg")
@@ -132,6 +133,16 @@ def bnl_table(path):
     if bad.any():
         print(f"    {os.path.basename(path)}: dropping {bad.sum()} bin(s) with upper <= lower edge: {list(zip(lo[bad], up[bad]))}")
         lo, up, X = lo[~bad], up[~bad], X[:, ~bad]
+    # unit check: sum of bins vs the file's own total column (1 = per-bin concentration, as assumed)
+    tot = next((i for i, nm in enumerate(names) if re.search(r"tot\s*N$", nm)), None)
+    if tot is not None:
+        T = pd.to_numeric(D.iloc[:, tot], errors="coerce").to_numpy(float)
+        sb = np.nansum(X, axis=1)
+        m = ok & np.isfinite(T) & (T > 1) & np.isfinite(X).all(axis=1)
+        if m.sum() > 10:
+            r = sb[m] / T[m]
+            print(f"    {os.path.basename(path)} [{names[tot]}]: sum of bins / total median {np.median(r):.2f} "
+                  f"(IQR {np.percentile(r, 25):.2f}-{np.percentile(r, 75):.2f}, n={m.sum()})")
     return pd.DatetimeIndex(t[ok]).floor("s"), X[ok], lo, up
 
 
@@ -199,18 +210,19 @@ for fl, g in L.groupby("flight"):
                 n_d = cumulative_above(A.to_numpy(), dp, np.array([100.0]), None)[:, 0]
                 Pm = P.resample("1min").mean().reindex(A.index, method="nearest", tolerance=pd.Timedelta("40s"))
                 n_p = cumulative_above(Pm.to_numpy(), pdp, np.array([100.0]), None)[:, 0]
-                clr = (c.Nd.reindex(A.index, method="nearest", tolerance=pd.Timedelta("30s")) < a.clear_nd).to_numpy()
+                cn = c.reindex(A.index, method="nearest", tolerance=pd.Timedelta("30s"))
+                clr = ((cn.Nd < a.clear_nd) & (cn.LWC < a.clear_lwc)).to_numpy()
                 r = n_p / n_d
                 r = r[clr & np.isfinite(r) & (n_d > 10)]
                 if len(r):
                     chk.append((fl, np.median(r), len(r)))
-    wet = c.index[c.Nd >= a.clear_nd]
+    wet = c.index[(c.Nd >= a.clear_nd) | (c.LWC >= a.clear_lwc)]
     ws = pd.Series(1.0, index=wet).reindex(pd.date_range(c.index.min(), c.index.max(), freq="1s"), fill_value=0.0)
     ws = ws.rolling(5, center=True, min_periods=1).max()
     incl = (c.Nd >= a.min_nd) & (c.LWC >= a.min_lwc)
     q = c.Nd.quantile([.1, .5, .9, .99]).round(2).tolist()
     print(f"  {fl}: CAS {c.index.min():%H:%M}-{c.index.max():%H:%M} ({len(c)} s), Nd p10/50/90/99 {q}, "
-          f"Nd>={a.clear_nd:g} {100 * (c.Nd >= a.clear_nd).mean():.0f}%, in-cloud {incl.sum()} s, LWC max {c.LWC.max():.2f}; "
+          f"not clear {100 * ((c.Nd >= a.clear_nd) | (c.LWC >= a.clear_lwc)).mean():.0f}%, in-cloud {incl.sum()} s, LWC max {c.LWC.max():.2f}; "
           f"{a.aerosol.upper()} {A.index.min():%H:%M}-{A.index.max():%H:%M} ({len(A)} rows); "
           f"legs {g.leg.tolist()[0]} {g.t0.min():%H:%M} .. {g.t1.max():%H:%M}")
     if a.diag:
