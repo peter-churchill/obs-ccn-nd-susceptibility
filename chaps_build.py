@@ -49,6 +49,7 @@ ap.add_argument("--clear-nd", type=float, default=1.0)
 ap.add_argument("--gap", type=float, default=5.0)
 ap.add_argument("--seg-min", type=int, default=10)
 ap.add_argument("--min-scans", type=int, default=3, help="DMA scans (or 30 x PCASP seconds) needed in the bc leg")
+ap.add_argument("--diag", action="store_true", help="print per-leg counts (CAS rows, in-cloud s, aerosol scans before/after the clear-air screen)")
 a = ap.parse_args()
 out = a.out or f"results/aircraft/chaps_aircraft{'' if a.aerosol == 'dma' else '_pcasp'}.nc"
 
@@ -94,7 +95,11 @@ def bnl_table(path):
     rows = [sep(l) for l in lines[h + 2:] if l.strip()]
     n = max(len(r) for r in rows[:200])
     D = pd.DataFrame([r + [""] * (n - len(r)) for r in rows])
-    t = pd.to_datetime(D[0].str.strip() + " " + D[1].str.strip(), errors="coerce")
+    ts = D[0].str.strip() + " " + D[1].str.strip()
+    fmt = next((f for f in ("%m/%d/%Y %H:%M:%S", "%d-%b-%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%m/%d/%y %H:%M:%S",
+                            "%d/%m/%Y %H:%M:%S", "%Y%m%d %H:%M:%S", "%Y%m%d %H%M%S")
+                if pd.to_datetime(ts.iloc[:20], format=f, errors="coerce").notna().all()), "mixed")
+    t = pd.to_datetime(ts, format=fmt, errors="coerce")
     if t.isna().mean() > 0.5:
         sys.exit(f"{path}: cannot read Date/Time columns, e.g. {D.iloc[0, :2].tolist()}")
     # bin edges from the units row "(lo-hi um)"; a NaN lower edge -> the Const 1 value of that column
@@ -107,6 +112,9 @@ def bnl_table(path):
     X = np.array(X[:, -len(lo):], copy=True)          # bins are the last columns (PCASP has Flow_Amb first)
     X[X < 0] = np.nan
     ok = t.notna().to_numpy()
+    if a.diag:
+        print(f"    {os.path.basename(path)}: time format {fmt!r}, first {ts.iloc[0]!r}; {len(lo)} bins, "
+              f"lo {np.round(lo[:3], 3).tolist()}.. up ..{np.round(up[-2:], 3).tolist()}; first row bins {np.round(X[0, :6], 3).tolist()}")
     return pd.DatetimeIndex(t[ok]).floor("s"), X[ok], lo, up
 
 
@@ -182,6 +190,20 @@ for fl, g in L.groupby("flight"):
     wet = c.index[c.Nd >= a.clear_nd]
     ws = pd.Series(1.0, index=wet).reindex(pd.date_range(c.index.min(), c.index.max(), freq="1s"), fill_value=0.0)
     ws = ws.rolling(5, center=True, min_periods=1).max()
+    incl = (c.Nd >= a.min_nd) & (c.LWC >= a.min_lwc)
+    q = c.Nd.quantile([.1, .5, .9, .99]).round(2).tolist()
+    print(f"  {fl}: CAS {c.index.min():%H:%M}-{c.index.max():%H:%M} ({len(c)} s), Nd p10/50/90/99 {q}, "
+          f"Nd>={a.clear_nd:g} {100 * (c.Nd >= a.clear_nd).mean():.0f}%, in-cloud {incl.sum()} s, LWC max {c.LWC.max():.2f}; "
+          f"{a.aerosol.upper()} {A.index.min():%H:%M}-{A.index.max():%H:%M} ({len(A)} rows); "
+          f"legs {g.leg.tolist()[0]} {g.t0.min():%H:%M} .. {g.t1.max():%H:%M}")
+    if a.diag:
+        for _, lg in g.iterrows():
+            cs = c[(c.index >= lg.t0) & (c.index <= lg.t1)]
+            sa = A[(A.index >= lg.t0) & (A.index <= lg.t1)]
+            clr = (ws.reindex(sa.index.floor("s")).fillna(1).to_numpy() == 0).sum()
+            print(f"    {lg.leg:8s} [{lg.track}/{lg.level}] {lg.t0:%H:%M:%S}-{lg.t1:%H:%M:%S}: CAS {len(cs)} s, "
+                  f"median Nd {cs.Nd.median():.2f}, in-cloud {int(((cs.Nd >= a.min_nd) & (cs.LWC >= a.min_lwc)).sum())} s; "
+                  f"aerosol {len(sa)} rows, {clr} clear")
     for tr, gt in g.groupby("track"):
         bc, ic = gt[gt.level == "bc"], gt[gt.level == "ic"]
         if bc.empty or ic.empty:
