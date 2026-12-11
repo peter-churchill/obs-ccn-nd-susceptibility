@@ -85,7 +85,7 @@ def _per_bin_or_dlog(bins, total, dlog, label):
     s_bin = np.nansum(bins[ok], axis=1) / total[ok]
     s_dlog = np.nansum(bins[ok] * dlog[None, :], axis=1) / total[ok]
     rb, rd = np.nanmedian(s_bin), np.nanmedian(s_dlog)
-    form = "bin" if abs(np.log(rb)) < abs(np.log(rd)) else "dlog"
+    form = "bin" if abs(np.log(rb)) < abs(np.log(rd)) else "dlog"   # files with < 30 usable rows: None (read as per bin)
     return form, rb, rd
 
 
@@ -101,7 +101,7 @@ def read_cloud_tcap(cloud_dir, dmin, dmax, nav_dir):
         up = np.array([float(x) for x in l2[5:] if x.strip()])
         d = pd.read_csv(f, skiprows=2, header=None)
         t = _clock(d[0], _day(f))
-        b = d.iloc[:, 5:5 + len(lo)].to_numpy(float)
+        b = np.array(d.iloc[:, 5:5 + len(lo)].to_numpy(float), copy=True)
         b[b < 0] = np.nan
         dlog = np.log10(up / lo)
         form, rb, rd = _per_bin_or_dlog(b, d[2].to_numpy(float), dlog, "CDP")
@@ -110,7 +110,7 @@ def read_cloud_tcap(cloud_dir, dmin, dmax, nav_dir):
         w = np.clip((np.log10(np.minimum(up, dmax)) - np.log10(np.maximum(lo, dmin))) / dlog, 0, 1)
         nd = np.nansum(per_bin * w[None, :], axis=1)
         nd[np.all(np.isnan(b), axis=1)] = np.nan
-        lwc = pd.to_numeric(d[1], errors="coerce").to_numpy(float)
+        lwc = np.array(pd.to_numeric(d[1], errors="coerce").to_numpy(float), copy=True)
         c = pd.DataFrame({"Nd": nd, "LWC": lwc}, index=t.dt.floor("s"))
         parts.append(c[c.index.notna()])
     if not parts:
@@ -138,7 +138,7 @@ def _uhsas_file(path):
     D = pd.DataFrame([r for r in rows if len(r) == n])
     t = D[0].str.strip()
     t = pd.to_datetime(t, errors="coerce") if t.str.match(r"\d{4}-").mean() > 0.5 else _clock(t, _day(path))
-    X = D.iloc[:, 1:].apply(pd.to_numeric, errors="coerce").to_numpy(float)
+    X = np.array(D.iloc[:, 1:].apply(pd.to_numeric, errors="coerce").to_numpy(float), copy=True)
     X[X < -7000] = np.nan
     nb = len(edges)
     bins, num = X[:, :nb], (X[:, nb] if X.shape[1] > nb and names_extra else np.full(len(X), np.nan))
