@@ -132,7 +132,7 @@ def _uhsas_file(path):
     start = next(i for i in range(len(lines) - 5) if all(ts.match(lines[i + k]) for k in range(5)))
     head = lines[:start]
     edges = [float(m.group(1)) for l in head for m in [re.match(r"^\s*(\d*\.\d+)\s*,\s*um", l)] if m]
-    names_extra = [l.split(",")[0].strip() for l in head if re.match(r"^\s*Num_Conc", l)]
+    names_extra = [l.split(",")[0].strip() for l in head if re.match(r"^\s*(Num_Conc|Total|N_?tot|Conc)", l, re.I)]
     rows = [r.rstrip(",").split(",") for r in lines[start:] if r.strip()]
     n = pd.Series([len(r) for r in rows]).mode()[0]
     D = pd.DataFrame([r for r in rows if len(r) == n])
@@ -148,7 +148,7 @@ def _uhsas_file(path):
 def read_aerosol_tcap(aerosol_dir, nav_dir, cloud=None, clear_nd=1.0, pad_s=2, bins_file=None):
     """1-s UHSAS dN/dlogDp (cm-3, as stored) spread from the 10-s records, plus position; grid in nm."""
     nav = read_iwg1(nav_dir)
-    files = _flights(aerosol_dir, "aaf.uhsas*.txt")
+    files = _flights(aerosol_dir, "aaf.*.txt")          # UHSAS (Feb 2013) or PCASP (July 2012)
     if not files:
         sys.exit(f"No UHSAS files in {aerosol_dir}")
     frames, meta, grid, checks = [], [], None, []
@@ -190,7 +190,7 @@ def read_aerosol_tcap(aerosol_dir, nav_dir, cloud=None, clear_nd=1.0, pad_s=2, b
     keep = ~a.index.duplicated()
     a, m = a[keep], m[keep]
     forms = pd.Series([x[1] for x in checks]).value_counts().to_dict()
-    print(f"Aerosol: TCAP UHSAS ({grid[0]:.0f}-{grid[-1]:.0f} nm, as stored: STP/ambient not stated), {len(checks)} flights; "
+    print(f"Aerosol: TCAP {os.path.basename(aerosol_dir.rstrip('/'))} ({grid[0]:.0f}-{grid[-1]:.0f} nm, as stored: STP/ambient not stated), {len(checks)} flights; "
           f"bins read as {forms} (sum(bins)/Num_Conc median {np.nanmedian([x[2] for x in checks]):.2f}, "
           f"sum(bins*dlogD)/Num_Conc {np.nanmedian([x[3] for x in checks]):.2f}); 10-s records spread to 1 s")
     if cloud is not None:
