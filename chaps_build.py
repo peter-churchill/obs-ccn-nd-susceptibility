@@ -88,33 +88,50 @@ def fid(sheet):
 
 # ---------- BNL 1-s probe tables (CAS, PCASP) ----------
 def bnl_table(path):
+    """BNL 1-s probe table: header row 'Date<TAB>Time<TAB>...<TAB>... Bin 1 ...', units row '(lo-hi um)' per bin column.
+    Bin columns are found by their 'Bin N' names, so derived columns (totals, LWC, flow) are never read as bins."""
     with open(path, errors="replace") as fh:
         lines = fh.read().splitlines()
     h = next(i for i, l in enumerate(lines) if re.match(r"^\s*Date\s+Time", l))
-    sep = (lambda l: l.split("\t")) if "\t" in lines[h + 2] else (lambda l: l.split())
-    rows = [sep(l) for l in lines[h + 2:] if l.strip()]
+    tab = "\t" in lines[h]
+    split = (lambda l: [z.strip() for z in l.split("\t")]) if tab else (lambda l: l.split())
+    names, units = split(lines[h]), split(lines[h + 1])
+    idx = [i for i, n in enumerate(names) if re.search(r"\bBin\s*\d+\s*$", n)]
+    if not tab or not idx:
+        sys.exit(f"{path}: header is not tab-separated or has no 'Bin N' columns: {names[:6]} ... {names[-4:]}")
+    rows = [split(l) for l in lines[h + 2:] if l.strip()]
     n = max(len(r) for r in rows[:200])
     D = pd.DataFrame([r + [""] * (n - len(r)) for r in rows])
-    ts = D[0].str.strip() + " " + D[1].str.strip()
-    fmt = next((f for f in ("%m/%d/%Y %H:%M:%S", "%d-%b-%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%m/%d/%y %H:%M:%S",
-                            "%d/%m/%Y %H:%M:%S", "%Y%m%d %H:%M:%S", "%Y%m%d %H%M%S")
-                if pd.to_datetime(ts.iloc[:20], format=f, errors="coerce").notna().all()), "mixed")
+    ts = D[0] + " " + D[1]
+    good = ts[~ts.str.contains("[a-z]{2}", regex=True)]            # skip a 'yyyy-mm-dd hh:mm:ss.ss' format row
+    fmt = next((f for f in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S", "%m/%d/%Y %H:%M:%S", "%d-%b-%Y %H:%M:%S",
+                            "%m/%d/%y %H:%M:%S", "%Y%m%d %H:%M:%S")
+                if pd.to_datetime(good.iloc[:20], format=f, errors="coerce").notna().all()), "mixed")
     t = pd.to_datetime(ts, format=fmt, errors="coerce")
-    if t.isna().mean() > 0.5:
-        sys.exit(f"{path}: cannot read Date/Time columns, e.g. {D.iloc[0, :2].tolist()}")
-    # bin edges from the units row "(lo-hi um)"; a NaN lower edge -> the Const 1 value of that column
-    edges = [(m.group(1), float(m.group(2))) for m in re.finditer(r"\(([\dNa.]+)-([\d.]+)\s*um\)", lines[h + 1])]
     c1 = next((l for l in lines[:h] if l.startswith("Const 1")), "")
     c1v = [float(z) for z in re.findall(r"\d+\.\d+", c1)]
-    lo = np.array([float(e[0]) if e[0] != "NaN" else (c1v[0] if c1v else np.nan) for e in edges])
-    up = np.array([e[1] for e in edges])
-    X = D.iloc[:, 2:].apply(pd.to_numeric, errors="coerce").to_numpy(float)
-    X = np.array(X[:, -len(lo):], copy=True)          # bins are the last columns (PCASP has Flow_Amb first)
+    lo, up = [], []
+    for i in idx:
+        m = re.search(r"\(([\dNa.]+)\s*-\s*([\d.]+)\s*um\)", units[i] if i < len(units) else "")
+        if not m:
+            sys.exit(f"{path}: no '(lo-hi um)' edge under column {names[i]!r}: {units[i] if i < len(units) else ''!r}")
+        lo.append(float(m.group(1)) if m.group(1) != "NaN" else (c1v[0] if c1v else np.nan))
+        up.append(float(m.group(2)))
+    lo, up = np.array(lo), np.array(up)
+    X = D.iloc[:, idx].apply(pd.to_numeric, errors="coerce").to_numpy(float)
+    X = np.array(X, copy=True)
     X[X < 0] = np.nan
     ok = t.notna().to_numpy()
     if a.diag:
-        print(f"    {os.path.basename(path)}: time format {fmt!r}, first {ts.iloc[0]!r}; {len(lo)} bins, "
-              f"lo {np.round(lo[:3], 3).tolist()}.. up ..{np.round(up[-2:], 3).tolist()}; first row bins {np.round(X[0, :6], 3).tolist()}")
+        other = [nm for i, nm in enumerate(names) if i not in idx][2:]
+        first = X[ok][np.isfinite(X[ok]).any(axis=1)][:1]
+        print(f"    {os.path.basename(path)}: time format {fmt!r}, first {good.iloc[0]!r}; {len(idx)} bin columns "
+              f"({names[idx[0]]!r}..{names[idx[-1]]!r}), lo {np.round(lo[:3], 3).tolist()}.. up ..{np.round(up[-2:], 3).tolist()}; "
+              f"other columns {other}; first finite row {np.round(first[0, :8], 3).tolist() if len(first) else None}")
+    bad = ~(up > lo)
+    if bad.any():
+        print(f"    {os.path.basename(path)}: dropping {bad.sum()} bin(s) with upper <= lower edge: {list(zip(lo[bad], up[bad]))}")
+        lo, up, X = lo[~bad], up[~bad], X[:, ~bad]
     return pd.DatetimeIndex(t[ok]).floor("s"), X[ok], lo, up
 
 
