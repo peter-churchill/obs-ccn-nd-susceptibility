@@ -310,7 +310,7 @@ def main():
                          "concentration when present, else the long name")
     ap.add_argument("--clear-nd", type=float, default=1.0,
                     help="cm-3; drop aerosol seconds within 2 s of droplets above this (0 = off)")
-    ap.add_argument("--format", choices=["arm", "activate", "naames", "camp2ex", "oracles", "ncar"], default="arm",
+    ap.add_argument("--format", choices=["arm", "activate", "naames", "camp2ex", "oracles", "ncar", "tcap"], default="arm",
                     help="arm: ARM netCDF (default); activate: NASA ACTIVATE ICARTT files "
                          "(FCDP in --cloud-dir, LAS/SMPS/InletFlag in --aerosol-dir, 1-s merges in --merge-dir); "
                          "naames / camp2ex: NASA LaRC LARGE files (CDP + CloudFlag in --cloud-dir, SMPS/LAS in --aerosol-dir, "
@@ -368,6 +368,14 @@ def main():
         if not cvi:
             aer, am, dnm = read_aerosol_activate(a.aerosol_dir, mdir, cloud=c if a.clear_nd > 0 else None,
                                                  clear_nd=a.clear_nd, stp=a.activate_stp)
+    elif a.format == "tcap":
+        from tcap_reader import read_cloud_tcap, read_aerosol_tcap
+        mdir = a.merge_dir or os.path.join(os.path.dirname(os.path.normpath(a.cloud_dir)), "iwg1")
+        c = read_cloud_tcap(a.cloud_dir, a.nd_dmin, a.nd_dmax, mdir)
+        if not cvi:
+            bins_file = os.path.join(os.path.dirname(os.path.normpath(a.cloud_dir)), "docs", "uhsas_bins_TCAP2013.txt")
+            aer, am, dnm = read_aerosol_tcap(a.aerosol_dir, mdir, cloud=c if a.clear_nd > 0 else None,
+                                             clear_nd=a.clear_nd, bins_file=bins_file)
     elif a.format in ("naames", "camp2ex"):
         from larc_reader import read_cloud_larc, read_aerosol_larc, CAMPAIGNS
         mdir = a.merge_dir or os.path.join(os.path.dirname(os.path.normpath(a.cloud_dir)), CAMPAIGNS[a.format]["nav_dir"])
