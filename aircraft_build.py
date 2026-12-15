@@ -335,7 +335,7 @@ def main():
     ap.add_argument("--cirpas-aerosol", choices=["auto", "smps", "pcasp"], default="auto",
                     help="CIRPAS Twin Otter: aerosol; auto = SMPS where the campaign has one (MASE I/II, E-PEACE, NiCE, BOAS), else PCASP")
     ap.add_argument("--racoro-aerosol", choices=["pcasp", "dma"], default="pcasp",
-                    help="RACORO (--format racoro): aerosol sizer; only pcasp is implemented so far")
+                    help="RACORO (--format racoro): aerosol sizer; pcasp (--aerosol-dir .../jonsson-pcasp) or dma (--aerosol-dir .../collins-dma)")
     ap.add_argument("--merge-dir", default=None,
                     help="ACTIVATE 1-s merge folder for position (default: <cloud-dir>/../merge)")
     ap.add_argument("--aer-stat", choices=["mean", "median"], default="mean",

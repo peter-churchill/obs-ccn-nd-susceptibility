@@ -14,9 +14,9 @@ Folder layout (data/aircraft/racoro/, from racoro_get.sh):
 Droplets: CAS bin edges from the channel-diameter table of README_CASF.doc (0.58-50.1 um, sized for water; the table
 reads in LibreOffice, `strings` misses part of it). Nd = sum over --nd-dmin/--nd-dmax (fraction of each bin inside, in
 log D), averaged from 10 Hz to 1 s. LWC is the Gerber PVM; the LWC from the CAS bins is printed against it as a check.
-Aerosol: PCASP (--racoro-aerosol pcasp, default for now) per-bin concentrations -> dN/dlogDp, as stored (the files do
-not say STP or ambient; the sum of the bins is compared with the merged aer_conc_pcasp and printed). The Collins DMA
-(collins-dma/) is not read yet.
+Aerosol: PCASP (--racoro-aerosol pcasp, default) per-bin concentrations -> dN/dlogDp, as stored (the files do not
+say STP or ambient; the sum of the bins is compared with the merged aer_conc_pcasp and printed), or the Collins DMA
+(--racoro-aerosol dma, --aerosol-dir .../collins-dma, ~12 nm up, ~70-s scans; see read_dma_racoro).
 """
 import glob
 import os
@@ -35,7 +35,8 @@ def read_merged(merged_dir):
             t = pd.to_datetime(float(d.base_time.values) + d.time_offset.values.astype(float), unit="s")
             g = lambda v: np.where(d[v].values.astype(float) < -9000, np.nan, d[v].values.astype(float))   # noqa: E731
             parts.append(pd.DataFrame({"lat": g("lat"), "lon": -g("lon"), "alt": g("gps_alt"), "LWC": g("lwc_gerber"),
-                                       "Nd_cas_merged": g("drop_conc_cas"), "pcasp_merged": g("aer_conc_pcasp")},
+                                       "Nd_cas_merged": g("drop_conc_cas"), "pcasp_merged": g("aer_conc_pcasp"),
+                                       "cpc10_merged": g("aer_conc_cpc1")},
                                       index=pd.DatetimeIndex(t).floor("s")))
     if not parts:
         sys.exit(f"No racoro.2009*.cdf in {merged_dir}")
@@ -96,11 +97,84 @@ def _pcasp_bounds(pcasp_dir):
     return b[:, 0], b[:, 1], b[:, 2]
 
 
+_MON = {m: i for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul"], 1)}
+_NUM = re.compile(r"-?\d+\.\d{5}")          # every DMA value has 5 decimals; columns can run together without a tab
+
+
+def _wet_seconds(cloud, clear_nd, pad_s):
+    if cloud is None or clear_nd <= 0:
+        return None
+    wet = cloud.index[cloud["Nd"] >= clear_nd]
+    if not len(wet):
+        return None
+    ws = pd.Series(1.0, index=wet).reindex(pd.date_range(cloud.index.min(), cloud.index.max(), freq="1s"), fill_value=0.0)
+    return ws.rolling(2 * pad_s + 1, center=True, min_periods=1).max() > 0
+
+
+def read_dma_racoro(dma_dir, mer, cloud=None, clear_nd=1.0, pad_s=2):
+    """Collins (Texas A&M) DMA, one 'DMA orig bins t <ddMonyy>.txt' per day folder: line 1 = diameters (um), then
+    hh:mm:ss + one value per diameter per scan. Units decided against the merged CPC (> 10 nm): the integral over the
+    scan as dN/dlogDp vs as per-bin values. Scans are spread to the next scan start (at most 120 s); a scan touching
+    cloud (Nd >= clear_nd, +/- pad_s) or totalling < 1 cm-3 is dropped."""
+    ws = _wet_seconds(cloud, clear_nd, pad_s)
+    scans, grid = [], None
+    for f in sorted(glob.glob(os.path.join(dma_dir, "*", "*orig bins*.txt"))):
+        fol = os.path.basename(os.path.dirname(f))
+        mm = re.match(r"([A-Z][a-z]{2})(\d{1,2})$", fol)
+        if not mm or mm.group(1) not in _MON:
+            print(f"  DMA: folder {fol} not a date, skipped"); continue
+        day = pd.Timestamp(2009, _MON[mm.group(1)], int(mm.group(2)))
+        lines = open(f, errors="replace").read().splitlines()
+        d = np.array([float(x) for x in _NUM.findall(lines[0])]) * 1000.0      # nm
+        if grid is None:
+            grid = d
+        elif len(d) != len(grid) or not np.allclose(d, grid, rtol=0.01):
+            print(f"  DMA {fol}: different diameter grid ({len(d)} bins), skipped"); continue
+        for l in lines[1:]:
+            tm = re.match(r"\s*(\d{1,2}:\d{2}:\d{2})", l)
+            if not tm:
+                continue
+            v = np.array([float(x) for x in _NUM.findall(l[tm.end():])])
+            if len(v) != len(grid):
+                continue
+            scans.append((day + pd.to_timedelta(tm.group(1)), v))
+    if not scans:
+        sys.exit(f"No readable 'DMA orig bins' files under {dma_dir}")
+    scans.sort(key=lambda x: x[0])
+    T = pd.DatetimeIndex([x[0] for x in scans]); V = np.array([x[1] for x in scans]); V[V < 0] = np.nan
+    dlog = np.gradient(np.log10(grid))
+    cpc = mer["cpc10_merged"].reindex(T, method="nearest", tolerance=pd.Timedelta("40s")).to_numpy()
+    k = np.isfinite(cpc) & (cpc > 50)
+    r_dlog = np.nanmedian(np.nansum(V[k] * dlog[None, :], axis=1) / cpc[k]) if k.any() else np.nan
+    r_bin = np.nanmedian(np.nansum(V[k], axis=1) / cpc[k]) if k.any() else np.nan
+    as_dlog = not (abs(np.log(r_bin)) < abs(np.log(r_dlog))) if np.isfinite(r_dlog) and np.isfinite(r_bin) else True
+    X = V if as_dlog else V / dlog[None, :]
+    print(f"Aerosol: RACORO Collins DMA, {len(grid)} bins {grid[0]:.1f}-{grid[-1]:.0f} nm, {len(T)} scans on {T.normalize().nunique()} days; "
+          f"vs merged CPC (> 10 nm): integral as dN/dlogDp {r_dlog:.2f}, sum as per-bin {r_bin:.2f} -> read as "
+          f"{'dN/dlogDp' if as_dlog else 'per-bin'} (n={int(k.sum())}); values as stored (STP/ambient not stated)")
+    gap = pd.Series(T).diff().shift(-1).dt.total_seconds().fillna(70).clip(upper=120).to_numpy()
+    tt, rows, kept = [], [], 0
+    for i in range(len(T)):
+        tot = np.nansum(X[i] * dlog)
+        if not np.isfinite(X[i]).any() or tot < 1:
+            continue
+        secs = pd.date_range(T[i].floor("s"), periods=max(int(gap[i]), 1), freq="1s")
+        if ws is not None and ws.reindex(secs).fillna(False).to_numpy(bool).any():
+            continue
+        tt.append(secs.values); rows += [i] * len(secs); kept += 1
+    a = pd.DataFrame(X[rows], index=pd.DatetimeIndex(np.concatenate(tt)))
+    a = a[~a.index.duplicated()].sort_index()
+    print(f"  {kept} clear-air scans (median spacing {np.median(gap):.0f} s) -> {len(a)} s")
+    m = mer.reindex(a.index)[["alt", "lat", "lon"]]
+    ok = m["alt"].notna().to_numpy()
+    return a[ok], m[ok], grid
+
+
 def read_aerosol_racoro(pcasp_dir, merged_dir=None, cloud=None, clear_nd=1.0, pad_s=2, which="pcasp"):
-    """1-Hz PCASP dN/dlogDp (cm-3, as stored) in clear air, plus position; grid in nm."""
-    if which != "pcasp":
-        sys.exit("RACORO: only --racoro-aerosol pcasp is implemented (the Collins DMA reader needs its file format)")
+    """1-Hz PCASP (or, with which='dma', the Collins DMA) dN/dlogDp (cm-3, as stored) in clear air, plus position; grid in nm."""
     mer = read_merged(merged_dir or _merged_dir(pcasp_dir))
+    if which == "dma":
+        return read_dma_racoro(pcasp_dir, mer, cloud=cloud, clear_nd=clear_nd, pad_s=pad_s)
     lo, up, gm = _pcasp_bounds(pcasp_dir)
     dlog = np.log10(up / lo)
     parts = []
