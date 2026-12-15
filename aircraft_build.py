@@ -62,6 +62,9 @@ python aircraft_build.py --format ncar --cloud-dir data/aircraft/socrates/lrt --
 python aircraft_build.py --format atom --cloud-dir data/aircraft/atom/ATom_merge_V2_1925 \\
     --aerosol-dir data/aircraft/atom/ATom_Aerosol_Properties_V2_2111 --site-name "ATom (DC-8)" \\
     --out results/aircraft/atom_aircraft.nc --met-dir none
+python aircraft_build.py --format cirpas --cloud-dir data/aircraft/cirpas/E-PEACE --aerosol-dir data/aircraft/cirpas/E-PEACE \\
+    --site-name "E-PEACE (CIRPAS Twin Otter)" --out results/aircraft/cirpas_e-peace.nc --met-dir none
+(CIRPAS Twin Otter, Sorooshian et al. 2018 data set: one campaign per build; see cirpas_reader.py)
 (ATom: CAPS 1-50 um count in liquid cloud as Nd, no per-bin droplet spectrum; 60-s merged AMP spectrum; see atom_reader.py)
 """
 import argparse
@@ -314,7 +317,7 @@ def main():
                          "concentration when present, else the long name")
     ap.add_argument("--clear-nd", type=float, default=1.0,
                     help="cm-3; drop aerosol seconds within 2 s of droplets above this (0 = off)")
-    ap.add_argument("--format", choices=["arm", "activate", "naames", "camp2ex", "oracles", "ncar", "tcap", "atom"], default="arm",
+    ap.add_argument("--format", choices=["arm", "activate", "naames", "camp2ex", "oracles", "ncar", "tcap", "atom", "cirpas"], default="arm",
                     help="arm: ARM netCDF (default); activate: NASA ACTIVATE ICARTT files "
                          "(FCDP in --cloud-dir, LAS/SMPS/InletFlag in --aerosol-dir, 1-s merges in --merge-dir); "
                          "naames / camp2ex: NASA LaRC LARGE files (CDP + CloudFlag in --cloud-dir, SMPS/LAS in --aerosol-dir, "
@@ -323,6 +326,10 @@ def main():
     ap.add_argument("--ncar-aerosol-probe", choices=["uhsas", "pcasp"], default="uhsas", help="NSF/NCAR files: aerosol probe")
     ap.add_argument("--ncar-cloud-var", default=None, help="NSF/NCAR files: force a variable, e.g. CONCD_LWOI")
     ap.add_argument("--ncar-aerosol-var", default=None, help="NSF/NCAR files: force a variable, e.g. CUHSAS_RWOOU")
+    ap.add_argument("--cirpas-cloud-probe", choices=["auto", "cdp", "casf", "fssp"], default="auto",
+                    help="CIRPAS Twin Otter (--format cirpas): droplet probe; auto = CDP, else CASF, else FSSP")
+    ap.add_argument("--cirpas-aerosol", choices=["auto", "smps", "pcasp"], default="auto",
+                    help="CIRPAS Twin Otter: aerosol; auto = SMPS where the campaign has one (MASE I/II, E-PEACE, NiCE, BOAS), else PCASP")
     ap.add_argument("--merge-dir", default=None,
                     help="ACTIVATE 1-s merge folder for position (default: <cloud-dir>/../merge)")
     ap.add_argument("--aer-stat", choices=["mean", "median"], default="mean",
@@ -380,6 +387,11 @@ def main():
             bins_file = os.path.join(os.path.dirname(os.path.normpath(a.cloud_dir)), "docs", "uhsas_bins_TCAP2013.txt")
             aer, am, dnm = read_aerosol_tcap(a.aerosol_dir, mdir, cloud=c if a.clear_nd > 0 else None,
                                              clear_nd=a.clear_nd, bins_file=bins_file)
+    elif a.format == "cirpas":
+        from cirpas_reader import read_cloud_cirpas, read_aerosol_cirpas
+        c = read_cloud_cirpas(a.cloud_dir, a.nd_dmin, a.nd_dmax, probe=a.cirpas_cloud_probe)
+        if not cvi:
+            aer, am, dnm = read_aerosol_cirpas(a.aerosol_dir, cloud=c, clear_nd=a.clear_nd, which=a.cirpas_aerosol)
     elif a.format == "atom":
         from atom_reader import read_cloud_atom, read_aerosol_atom
         c = read_cloud_atom(a.cloud_dir)
