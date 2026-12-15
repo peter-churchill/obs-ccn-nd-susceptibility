@@ -46,7 +46,7 @@ def _utc(col):
 def _table(path, chan_pat):
     """-> (times, flight ids, channel array, lower, upper, geomean) for one instrument CSV."""
     d = pd.read_csv(path, low_memory=False)
-    ch = [c for c in d.columns if re.search(chan_pat, c)]
+    ch = [c for c in d.columns if re.search(chan_pat, c, re.I)]
     if not ch:
         sys.exit(f"{path}: no channel columns matching {chan_pat}: {list(d.columns)[:10]}")
     n = len(ch)
@@ -75,7 +75,7 @@ def read_cabin(folder):
 
 
 def read_cloud_cirpas(folder, dmin, dmax, probe="auto"):
-    """1-Hz droplet number (cm-3) over dmin-dmax um from CDP / CASF / FSSP, LWC from the PVM, position from Cabin."""
+    """1-Hz droplet number (cm-3) over dmin-dmax um from CDP / CASF / FSSP, LWC from the PVM (else from the droplet bins), position from Cabin."""
     order = {"auto": ["CDP", "CASF", "FSSP"], "cdp": ["CDP"], "casf": ["CASF"], "fssp": ["FSSP"]}[probe]
     cab = read_cabin(folder)
     for inst in order:
@@ -90,11 +90,23 @@ def read_cloud_cirpas(folder, dmin, dmax, probe="auto"):
         w = np.clip((np.log10(np.minimum(up, dmax)) - np.log10(np.maximum(lo, dmin))) / dlog, 0, 1)
         nd = np.nansum(X * w[None, :], axis=1)
         nd[~np.isfinite(X).any(axis=1)] = np.nan
-        c = pd.DataFrame({"Nd": nd}, index=t.floor("s"))
+        dc = gm * 1e-4                                                        # cm
+        lwc_b = np.nansum(X * w[None, :] * (np.pi / 6) * dc[None, :] ** 3, axis=1) * 1e6   # g m-3 from the bins
+        lwc_b[~np.isfinite(X).any(axis=1)] = np.nan
+        c = pd.DataFrame({"Nd": nd, "LWC_bins": lwc_b}, index=t.floor("s"))
         c = c[~c.index.duplicated()].join(cab[["LWC", "alt", "lat", "lon"]], how="inner")
+        src = "PVM"
+        if c.LWC.notna().mean() < 0.05:                                       # NiCE: no PVM in the Cabin file
+            c["LWC"] = c.LWC_bins
+            src = f"{inst} bins (no PVM LWC in this campaign)"
+        else:
+            both = c.LWC.notna() & (c.LWC_bins > 0.05) & (c.LWC > 0.05)
+            if both.sum() > 100:
+                print(f"  LWC {inst} bins / PVM in cloud: median {np.median(c.LWC_bins[both] / c.LWC[both]):.2f}")
+        c = c.drop(columns="LWC_bins")
         ic = (c.Nd >= 10) & (c.LWC >= 0.05)
         print(f"Cloud probe: {os.path.basename(folder)} {inst} ({len(lo)} bins {lo[0]:.2f}-{up[-1]:.1f} um, counts per bin; "
-              f"Nd over {dmin:g}-{dmax:g} um, as stored), LWC = PVM; {len(c)} s on {pd.Series(rf).nunique()} flights, "
+              f"Nd over {dmin:g}-{dmax:g} um, as stored), LWC = {src}; {len(c)} s on {pd.Series(rf).nunique()} flights, "
               f"in cloud (Nd >= 10, LWC >= 0.05) {int(ic.sum())} s, median Nd {c.Nd[ic].median():.0f} cm-3")
         return c
     sys.exit(f"No usable droplet probe ({'/'.join(order)}) in {folder}")
