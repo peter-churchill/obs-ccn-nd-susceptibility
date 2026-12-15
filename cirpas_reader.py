@@ -170,14 +170,23 @@ def read_aerosol_cirpas(folder, cloud=None, clear_nd=1.0, pad_s=2, which="auto")
         grid = gm.astype(float)
         # 1) fill template: bins the inversion could not fill repeat one value in many scans (BOAS 0.5, 0.63, ...;
         #    E-PEACE 11.38, 10.26, ...; MASE I 0 / 3.4 below 19 nm). A value equal to its bin's mode, where that mode
-        #    occurs in > 10 % of scans, is set missing (bins < 60 nm only); bins then finite in < 90 % of scans are dropped.
+        #    occurs in > 10 % of scans, or a near-constant floor (most scans within 5 % of the bin median), is set
+        #    missing (bins < 60 nm only); bins then finite in < 90 % of scans are dropped.
         nfill = 0
         for j in np.where(grid < 60)[0]:                      # template sits in the small bins; zeros above are real low counts
             col = np.round(X[:, j], 3)
-            v = pd.Series(col[np.isfinite(col)]).value_counts()
-            if len(v) and v.iloc[0] > 0.10 * np.isfinite(col).sum():
+            fin = np.isfinite(col)
+            v = pd.Series(col[fin]).value_counts()
+            if len(v) and v.iloc[0] > 0.10 * fin.sum():
                 hit = col == v.index[0]
                 X[hit, j] = np.nan; nfill += int(hit.sum())
+            # near-constant floor (MASE I: 3.42, 3.43, 3.53 ... below 19 nm): most scans within 5 % of the bin median
+            col = X[:, j]; fin = np.isfinite(col)
+            if fin.sum() > 20:
+                med = np.median(col[fin])
+                near = fin & (np.abs(col - med) <= 0.05 * max(med, 1e-9))
+                if near.sum() > 0.5 * fin.sum():
+                    X[near, j] = np.nan; nfill += int(near.sum())
         have = np.isfinite(X).any(axis=1)
         keepb = np.isfinite(X[have]).mean(axis=0) >= 0.9
         if not keepb.all():
