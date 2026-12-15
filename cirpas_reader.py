@@ -17,7 +17,9 @@ column, RF, UTC (MM/DD/YYYY HH:MM:SS) and the channels.
 
 Aerosol: --cirpas-aerosol smps (default where the campaign has one) or pcasp. SMPS scans are spread over the
 seconds to the next scan start (at most 300 s); a scan is dropped when any second of it is in cloud (CAS/CDP Nd >=
---clear-nd) or inside a CVI / reverse-inlet period. PCASP seconds are screened the same way, second by second.
+--clear-nd) or inside a CVI / reverse-inlet period. SMPS quality: the inversion's fill template in the smallest bins
+(a value repeated in many scans) is set missing and bins finite in < 90 % of scans dropped; scans whose integral is
+more than 2x the cabin CPC (> 10 nm) are dropped. PCASP seconds are screened the same way, second by second.
 Units: the ReadMe does not say STP or ambient for the probes or the SMPS; values are used as stored (stated).
 """
 import glob
@@ -68,7 +70,8 @@ def read_cabin(folder):
     t = _utc(d["UTC"])
     num = lambda c: pd.to_numeric(d[c], errors="coerce").to_numpy(float) if c in d else np.full(len(d), np.nan)   # noqa: E731
     cab = pd.DataFrame({"alt": num("Alt_CMIGITS_m"), "lat": num("Lat"), "lon": num("Lon"), "LWC": num("LWC"),
-                        "T": num("T"), "P": num("P_mb"), "w": num("WindVerSpeed"), "RF": d["RF"].astype(str).to_numpy()},
+                        "T": num("T"), "P": num("P_mb"), "w": num("WindVerSpeed"), "cpc": num("Na_CPC"),
+                        "RF": d["RF"].astype(str).to_numpy()},
                        index=pd.DatetimeIndex(t).floor("s"))
     cab = cab[cab.index.notna()]
     return cab[~cab.index.duplicated()].sort_index()
@@ -165,6 +168,32 @@ def read_aerosol_cirpas(folder, cloud=None, clear_nd=1.0, pad_s=2, which="auto")
             sys.exit(f"No SMPS file in {folder} (the SMPS flew on MASE I/II, E-PEACE, NiCE, BOAS); use --cirpas-aerosol pcasp")
         t, rf, X, lo, up, gm = _table(smps, r"^NumDist\d+$")
         grid = gm.astype(float)
+        # 1) fill template: bins the inversion could not fill repeat one value in many scans (BOAS 0.5, 0.63, ...;
+        #    E-PEACE 11.38, 10.26, ...; MASE I 0 / 3.4 below 19 nm). A value equal to its bin's mode, where that mode
+        #    occurs in > 10 % of scans, is set missing (bins < 60 nm only); bins then finite in < 90 % of scans are dropped.
+        nfill = 0
+        for j in np.where(grid < 60)[0]:                      # template sits in the small bins; zeros above are real low counts
+            col = np.round(X[:, j], 3)
+            v = pd.Series(col[np.isfinite(col)]).value_counts()
+            if len(v) and v.iloc[0] > 0.10 * np.isfinite(col).sum():
+                hit = col == v.index[0]
+                X[hit, j] = np.nan; nfill += int(hit.sum())
+        have = np.isfinite(X).any(axis=1)
+        keepb = np.isfinite(X[have]).mean(axis=0) >= 0.9
+        if not keepb.all():
+            print(f"  SMPS fill template: {nfill} values set missing; {int((~keepb).sum())} bins dropped "
+                  f"(kept {grid[keepb][0]:.1f}-{grid[keepb][-1]:.0f} nm)")
+        X, lo, up, grid = X[:, keepb], lo[keepb], up[keepb], grid[keepb]
+        # 2) scan check against the cabin CPC (> 10 nm, 60-s mean): an SMPS integral above 2x the CPC is a broken scan
+        #    (the SMPS cannot see more than the CPC); low ratios are kept (new particles below the SMPS range).
+        cpc = cab["cpc"].rolling("60s").mean().reindex(t.floor("s"), method="nearest", tolerance=pd.Timedelta("60s")).to_numpy()
+        integ = np.nansum(X * np.log10(up / lo)[None, :], axis=1)
+        ratio = integ / cpc
+        badq = np.isfinite(ratio) & (cpc > 50) & (ratio > 2.0)
+        X[badq] = np.nan
+        rr = ratio[np.isfinite(ratio) & (cpc > 50)]
+        print(f"  SMPS integral / cabin CPC (> 10 nm): median {np.median(rr) if len(rr) else np.nan:.2f}; "
+              f"{int(badq.sum())} scans above 2x dropped")
         st = pd.Series(t).sort_values()
         dur = (st.shift(-1) - st).dt.total_seconds().fillna(110).clip(upper=300).to_numpy()
         order = st.index.to_numpy()
