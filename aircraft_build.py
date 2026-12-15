@@ -64,6 +64,10 @@ python aircraft_build.py --format atom --cloud-dir data/aircraft/atom/ATom_merge
     --out results/aircraft/atom_aircraft.nc --met-dir none
 python aircraft_build.py --format cirpas --cloud-dir data/aircraft/cirpas/E-PEACE --aerosol-dir data/aircraft/cirpas/E-PEACE \\
     --site-name "E-PEACE (CIRPAS Twin Otter)" --out results/aircraft/cirpas_e-peace.nc --met-dir none
+python aircraft_build.py --format racoro --cloud-dir data/aircraft/racoro/jonsson-cas \\
+    --aerosol-dir data/aircraft/racoro/jonsson-pcasp --site-name "RACORO (CIRPAS Twin Otter, PCASP)" \\
+    --out results/aircraft/racoro_aircraft_pcasp.nc --met-dir none --clear-nd 10
+(RACORO: 10-Hz CAS, PCASP, position and PVM LWC from the comstock merged files; see racoro_reader.py)
 (CIRPAS Twin Otter, Sorooshian et al. 2018 data set: one campaign per build; see cirpas_reader.py)
 (ATom: CAPS 1-50 um count in liquid cloud as Nd, no per-bin droplet spectrum; 60-s merged AMP spectrum; see atom_reader.py)
 """
@@ -317,7 +321,7 @@ def main():
                          "concentration when present, else the long name")
     ap.add_argument("--clear-nd", type=float, default=1.0,
                     help="cm-3; drop aerosol seconds within 2 s of droplets above this (0 = off)")
-    ap.add_argument("--format", choices=["arm", "activate", "naames", "camp2ex", "oracles", "ncar", "tcap", "atom", "cirpas"], default="arm",
+    ap.add_argument("--format", choices=["arm", "activate", "naames", "camp2ex", "oracles", "ncar", "tcap", "atom", "cirpas", "racoro"], default="arm",
                     help="arm: ARM netCDF (default); activate: NASA ACTIVATE ICARTT files "
                          "(FCDP in --cloud-dir, LAS/SMPS/InletFlag in --aerosol-dir, 1-s merges in --merge-dir); "
                          "naames / camp2ex: NASA LaRC LARGE files (CDP + CloudFlag in --cloud-dir, SMPS/LAS in --aerosol-dir, "
@@ -330,6 +334,8 @@ def main():
                     help="CIRPAS Twin Otter (--format cirpas): droplet probe; auto = CDP, else CASF, else FSSP")
     ap.add_argument("--cirpas-aerosol", choices=["auto", "smps", "pcasp"], default="auto",
                     help="CIRPAS Twin Otter: aerosol; auto = SMPS where the campaign has one (MASE I/II, E-PEACE, NiCE, BOAS), else PCASP")
+    ap.add_argument("--racoro-aerosol", choices=["pcasp", "dma"], default="pcasp",
+                    help="RACORO (--format racoro): aerosol sizer; only pcasp is implemented so far")
     ap.add_argument("--merge-dir", default=None,
                     help="ACTIVATE 1-s merge folder for position (default: <cloud-dir>/../merge)")
     ap.add_argument("--aer-stat", choices=["mean", "median"], default="mean",
@@ -387,6 +393,12 @@ def main():
             bins_file = os.path.join(os.path.dirname(os.path.normpath(a.cloud_dir)), "docs", "uhsas_bins_TCAP2013.txt")
             aer, am, dnm = read_aerosol_tcap(a.aerosol_dir, mdir, cloud=c if a.clear_nd > 0 else None,
                                              clear_nd=a.clear_nd, bins_file=bins_file)
+    elif a.format == "racoro":
+        from racoro_reader import read_cloud_racoro, read_aerosol_racoro
+        c = read_cloud_racoro(a.cloud_dir, a.nd_dmin, a.nd_dmax, merged_dir=a.merge_dir)
+        if not cvi:
+            aer, am, dnm = read_aerosol_racoro(a.aerosol_dir, merged_dir=a.merge_dir, cloud=c, clear_nd=a.clear_nd,
+                                               which=a.racoro_aerosol)
     elif a.format == "cirpas":
         from cirpas_reader import read_cloud_cirpas, read_aerosol_cirpas
         c = read_cloud_cirpas(a.cloud_dir, a.nd_dmin, a.nd_dmax, probe=a.cirpas_cloud_probe)
