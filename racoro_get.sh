@@ -12,6 +12,8 @@
 #   jonsson-cabin     1-Hz CABIN state/position only (CABIN_1hz_*, ~500 MB) + readmes; the 10-Hz files are skipped
 #   collins-dma       Texas A&M DMA/SMPS ~12-580 nm, ~1-min scans, one folder per flight day + DMA_readme.doc
 #   mcfarquhar-microphysics  best-estimate 1-Hz cloud microphysics (Nd etc.) from all cloud probes
+#   andrews-ccn_ss    1 Hz CCN (two-column DMT; column 2 held at 0.2 %), actual SS from an instrument model; one CSV per flight
+#   woods-ccn         the raw Twin Otter CCN files (CCN_YYMMDDNN.TXT)
 set -u
 BASE=https://iop.archive.arm.gov/arm-iop-file/2009/sgp/racoro
 OUT=data/aircraft/racoro
@@ -38,3 +40,5 @@ get jonsson-pcasp            "*.txt,*.pdf"
 get jonsson-cabin            "CABIN_1hz_*,*.doc"           "CABIN_10hz_*"
 get collins-dma              "*"
 get mcfarquhar-microphysics  "*"
+get andrews-ccn_ss            "*.csv,*.png"
+get woods-ccn                 "*.TXT,*.doc"
