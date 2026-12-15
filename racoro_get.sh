@@ -2,7 +2,8 @@
 # Download the RACORO (SGP, CIRPAS Twin Otter, 22 Jan - 30 Jun 2009, 59 flights) files needed for the
 # below-cloud pairing from the public ARM IOP archive into data/aircraft/racoro/<folder>/.
 #   bash racoro_get.sh --dry-run   # list what would be fetched (sizes from the listings)
-#   bash racoro_get.sh             # download (resumable: wget -nc skips files already there)
+#   nohup bash racoro_get.sh > logs/racoro_get.log 2>&1 &   # download in the background (resumable: -nc skips
+#                                                           # files already there); per-folder wget logs in logs/
 #
 # Folders (https://iop.archive.arm.gov/arm-iop-file/2009/sgp/racoro/):
 #   comstock-merged   1-Hz merged CDF per flight (state, position, cloud and aerosol probes; ~170 MB) + readme
@@ -23,8 +24,11 @@ get(){   # folder, accept pattern (wget -A), [reject pattern]
     echo "== $d"; wget -q -O - "$BASE/$d/" | grep -oE 'href="[^"?/][^"]*"' | sed 's/href="//; s/"$//' | head -200 | tr '\n' ' '; echo
     return
   fi
-  wget -r -np -nH --cut-dirs=4 -nc -e robots=off -R "index.html*${rej:+,$rej}" -A "$acc" \
-       -P "$OUT" "$BASE/$d/" 2>&1 | grep -E "^(--|Saving|.*saved|ERROR|.*failed)" | grep -vE "index.html" | tail -3
+  mkdir -p logs
+  wget -r -np -nH --cut-dirs=4 -nc -e robots=off --tries=5 --waitretry=10 --wait=0.5 \
+       -R "index.html*${rej:+,$rej}" -A "$acc" -P "$OUT" "$BASE/$d/" > "logs/racoro_wget_$d.log" 2>&1
+  echo "$d: wget exit $? (0 ok, 4 network, 8 server error); errors: $(grep -cE 'ERROR|failed' logs/racoro_wget_$d.log)"
+  grep -E "ERROR|failed" "logs/racoro_wget_$d.log" | sort | uniq -c | head -3
   echo "$d: $(find "$OUT/$d" -type f | wc -l) files, $(du -sh "$OUT/$d" | cut -f1)"
 }
 
