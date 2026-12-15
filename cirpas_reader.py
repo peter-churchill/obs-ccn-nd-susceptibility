@@ -187,17 +187,22 @@ def read_aerosol_cirpas(folder, cloud=None, clear_nd=1.0, pad_s=2, which="auto")
                 near = fin & (np.abs(col - med) <= 0.05 * max(med, 1e-9))
                 if near.sum() > 0.5 * fin.sum():
                     X[near, j] = np.nan; nfill += int(near.sum())
-        # 3) floor step: adjacent bins differ by ~3-6 % in size, so a jump of > 10x in the median spectrum between two
-        #    neighbouring bins below 60 nm marks the edge of an inversion floor (MASE I: ~3.4 cm-3 up to 19 nm); the
+        # 3) floor step: adjacent bins differ by ~3-6 % in size, so a rise of > 10x in the median spectrum within three
+        #    bins below 60 nm marks the edge of an inversion floor (MASE I: ~3.4 cm-3 up to 19 nm); the
         #    bins below that edge are dropped.
         import warnings
         with warnings.catch_warnings(), np.errstate(all="ignore"):
             warnings.simplefilter("ignore", RuntimeWarning)
             M = np.nanmedian(np.where(X > 0, X, np.nan), axis=0)
-            step = np.where((grid[:-1] < 60) & np.isfinite(M[:-1]) & np.isfinite(M[1:]) & (M[1:] > 10 * M[:-1]))[0]
+            nb = len(M)
+            ahead = np.array([np.nanmax(M[j + 1:min(j + 4, nb)]) if j + 1 < nb and np.isfinite(M[j + 1:min(j + 4, nb)]).any()
+                              else np.nan for j in range(nb)])          # largest median within the next 3 bins
+            step = np.where((grid < 60) & np.isfinite(M) & np.isfinite(ahead) & (ahead > 10 * M))[0]
         if len(step):
-            X[:, :step[-1] + 1] = np.nan
-            print(f"  SMPS floor step: median spectrum jumps {M[step[-1] + 1] / M[step[-1]]:.0f}x at {grid[step[-1] + 1]:.1f} nm; bins below dropped")
+            j = step[-1]
+            X[:, :j + 1] = np.nan
+            print(f"  SMPS floor step: median spectrum rises {ahead[j] / M[j]:.0f}x within 3 bins above {grid[j]:.1f} nm; "
+                  f"bins up to {grid[j]:.1f} nm dropped")
         have = np.isfinite(X).any(axis=1)
         keepb = np.isfinite(X[have]).mean(axis=0) >= 0.9
         if not keepb.all():
