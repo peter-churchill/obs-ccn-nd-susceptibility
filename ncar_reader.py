@@ -63,9 +63,15 @@ def _pos(ds):
     return out
 
 
-def _edges(da):
-    """Bin edges (um) for the channels of a RAF per-channel variable, and the channel indices they belong to."""
+def _edges(da, ds=None):
+    """Bin edges (um) for the channels of a RAF per-channel variable, and the channel indices they belong to.
+    Older files (RICO PCASP CS200_*) keep CellSizes on the raw-count variable named in 'Dependencies' (AS200_*)."""
     cs = da.attrs.get("CellSizes")
+    if cs is None and ds is not None:
+        for dep in str(da.attrs.get("Dependencies", "")).split()[1:]:
+            if dep in ds and ds[dep].attrs.get("CellSizes") is not None and ds[dep].shape[-1] == da.shape[-1]:
+                cs = ds[dep].attrs["CellSizes"]
+                break
     if cs is None:
         return None, None
     cs = np.asarray(cs, float)
@@ -105,7 +111,7 @@ def read_cloud_ncar(folder, dmin, dmax, probe="cdp", var=None):
             how = "whole probe"
             pdv = pd_ + s if pd_ + s in ds else ("CS100_" + s if probe == "fssp" and "CS100_" + s in ds else None)
             if pdv is not None:                     # older RAF files name the FSSP-100 per-channel array CS100_*
-                e, ch = _edges(ds[pdv])
+                e, ch = _edges(ds[pdv], ds)
                 if e is not None:
                     a = _1hz(ds[pdv])[:, ch]
                     lo, hi = np.maximum(e[:-1], dmin), np.minimum(e[1:], dmax)
@@ -138,7 +144,7 @@ def read_aerosol_ncar(folder, cloud=None, clear_nd=1.0, pad_s=2, probe="uhsas", 
             if "CVI" in s and not var:
                 print(f"  !!! {os.path.basename(f)}: picked {pch}{s}, a UHSAS behind the CVI inlet; "
                       f"set --ncar-aerosol-var to the wing probe")
-            e, ch = _edges(ds[pch + s])
+            e, ch = _edges(ds[pch + s], ds)
             if e is None:
                 print(f"  (no usable CellSizes on {pch}{s} in {os.path.basename(f)}; skipped)")
                 continue
@@ -196,9 +202,9 @@ def inspect(path):
                         v = _1hz(da)
                         line = (f"  {probe:5s} {pre + s:16s} dims {da.dims} units '{da.attrs.get('units', '')}' "
                                 f"valid {np.isfinite(v).mean() if v.ndim == 1 else np.isfinite(v).any(axis=1).mean():.0%}")
-                        e, ch = _edges(da)
+                        e, ch = _edges(da, ds)
                         if e is not None:
-                            line += f"  CellSizes {len(da.attrs['CellSizes'])} values {e[0]:.3g}-{e[-1]:.3g} um ({len(ch)} bins)"
+                            line += f"  CellSizes {len(e) if len(e) else 0} values {e[0]:.3g}-{e[-1]:.3g} um ({len(ch)} bins)"
                         print(line)
         other = [v for v in ds.data_vars if re.match(r"^(CONC|CS|CU|CCDP|C2D|CONCN|RHUM|PSXC|ATX)", v)]
         print("other concentration-like variables:", ", ".join(sorted(other)[:40]))
