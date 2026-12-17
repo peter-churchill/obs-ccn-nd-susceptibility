@@ -65,22 +65,35 @@ def _pos(ds):
 
 def _edges(da, ds=None):
     """Bin edges (um) for the channels of a RAF per-channel variable, and the channel indices they belong to.
-    Older files (RICO PCASP CS200_*) keep CellSizes on the raw-count variable named in 'Dependencies' (AS200_*)."""
+    Older files (RICO PCASP CS200_*) keep CellSizes on the raw-count variable named in 'Dependencies' (AS200_*).
+    FirstBin / LastBin (on the variable, else on the one the CellSizes came from) limit the channels used: RICO's
+    PCASP table starts at 0.05 um but its first valid channel is 6 (0.125 um)."""
+    src = da
     cs = da.attrs.get("CellSizes")
     if cs is None and ds is not None:
         for dep in str(da.attrs.get("Dependencies", "")).split()[1:]:
             if dep in ds and ds[dep].attrs.get("CellSizes") is not None and ds[dep].shape[-1] == da.shape[-1]:
-                cs = ds[dep].attrs["CellSizes"]
+                src = ds[dep]
+                cs = src.attrs["CellSizes"]
                 break
     if cs is None:
         return None, None
     cs = np.asarray(cs, float)
     n = da.shape[-1]
     if len(cs) == n + 1:                         # edges for every channel
-        return cs, np.arange(n)
-    if len(cs) == n:                             # RAF: channel 0 unused, CellSizes[i-1]..CellSizes[i] is channel i
-        return cs, np.arange(1, n)
-    return None, None
+        e, ch = cs, np.arange(n)
+    elif len(cs) == n:                           # RAF: channel 0 unused, CellSizes[i-1]..CellSizes[i] is channel i
+        e, ch = cs, np.arange(1, n)
+    else:
+        return None, None
+    fb = da.attrs.get("FirstBin", src.attrs.get("FirstBin"))
+    lb = da.attrs.get("LastBin", src.attrs.get("LastBin"))
+    if fb is not None or lb is not None:
+        keep = (ch >= int(fb if fb is not None else 0)) & (ch <= int(lb if lb is not None else n))
+        k = np.where(keep)[0]
+        if len(k):
+            e, ch = e[k[0]:k[-1] + 2], ch[k]
+    return e, ch
 
 
 def _suffixes(ds, prefix):
