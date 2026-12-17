@@ -65,8 +65,8 @@ def box_figure(data, out):
         days = pd.DatetimeIndex(t).normalize().nunique()
         ax.text(1.01, yk, f"{METHOD_SHORT.get(s['method'], s['method'])}", transform=ax.get_yaxis_transform(),
                 va="center", fontsize=7, color="0.35")
-        ax.text(1.15, yk, f"{len(y)} / {days}", transform=ax.get_yaxis_transform(), va="center", fontsize=7)
-        ax.text(1.33, yk, f"{p50:.0f}", transform=ax.get_yaxis_transform(), va="center", fontsize=7)
+        ax.text(1.19, yk, f"{len(y)} / {days}", transform=ax.get_yaxis_transform(), va="center", fontsize=7)
+        ax.text(1.42, yk, f"{p50:.0f}", transform=ax.get_yaxis_transform(), va="center", fontsize=7)
     for k in range(1, n):
         if rows[k][0] != rows[k - 1][0]:
             ax.axhline(n - k - 0.5, color="0.75", lw=0.8)
@@ -77,7 +77,7 @@ def box_figure(data, out):
     ax.set_xscale("log")
     ax.grid(axis="x", color="0.92", lw=0.6)
     ax.set_xlabel("hourly in-cloud droplet number, N$_d$ (cm$^{-3}$)")
-    for x, lab in ((1.01, "method"), (1.15, "hours / days"), (1.33, "median")):
+    for x, lab in ((1.01, "method"), (1.19, "hours / days"), (1.42, "median")):
         ax.text(x, n - 0.2, lab, transform=ax.get_yaxis_transform(), fontsize=7, color="0.35", va="bottom")
     hs = [plt.Line2D([], [], marker="o", ls="", color=REGIME_COL[r], ms=5) for r in REGIME_ORDER if r in groups]
     ax.legend(hs, [r if r != "parked" else "parked (not in synthesis)" for r in REGIME_ORDER if r in groups],

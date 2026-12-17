@@ -312,6 +312,9 @@ def main():
     ap.add_argument("--nd-dmax", type=float, default=50.0, help="um (excludes drizzle)")
     ap.add_argument("--min-nd", type=float, default=10.0, help="cm-3, in-cloud threshold")
     ap.add_argument("--min-lwc", type=float, default=0.05, help="g m-3, in-cloud threshold")
+    ap.add_argument("--max-nd", type=float, default=None,
+                    help="cm-3: 1-Hz droplet numbers above this are probe glitches and set missing (Nd and LWC) "
+                         "before passes are found; counts printed per flight day (default: off)")
     ap.add_argument("--gap", type=float, default=5.0, help="s, gap allowed inside a cloud pass")
     ap.add_argument("--seg-min", type=int, default=10, help="s, minimum in-cloud seconds per pass")
     ap.add_argument("--min-cloud-temp", type=float, default=None,
@@ -455,6 +458,15 @@ def main():
         tot = aer.to_numpy() * np.gradient(np.log10(dnm))[None, :]
         print(f"Aerosol: {len(aer)} clear-air s, {dnm.min():.1f}-{dnm.max():.0f} nm, "
               f"median N_tot {np.nanmedian(np.nansum(tot, axis=1)):.0f} cm-3 over the probe's range")
+    if a.max_nd:
+        hi = c["Nd"] > a.max_nd
+        if hi.any():
+            byday = c.index[hi].normalize().value_counts().sort_index()
+            print(f"Cloud probe: --max-nd {a.max_nd:g}: {int(hi.sum())} s set missing; by flight day: "
+                  + ", ".join(f"{d:%Y-%m-%d} {n}" for d, n in byday.items()))
+            c.loc[hi, ["Nd", "LWC"]] = np.nan
+        else:
+            print(f"Cloud probe: --max-nd {a.max_nd:g}: no second above it")
     print(f"Cloud probe: {len(c)} s on {c.index.normalize().nunique()} flights; "
           f"in cloud (Nd >= {a.min_nd}, LWC >= {a.min_lwc}): {((c.Nd >= a.min_nd) & (c.LWC >= a.min_lwc)).sum()} s; "
           f"median in-cloud Nd {c.Nd[(c.Nd >= a.min_nd) & (c.LWC >= a.min_lwc)].median():.0f} cm-3")
