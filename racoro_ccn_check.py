@@ -47,8 +47,8 @@ for f in sorted(glob.glob(os.path.join(a.root, "andrews-ccn_ss", "flight_ccn_*.c
     d = d.mask(d.abs() >= 9999)
     t = pd.Timestamp("2009-01-01") + pd.to_timedelta(d[2] - 1, unit="D")
     for col, (iset, istab, inn, iss) in {1: (3, 4, 6, 15), 2: (7, 8, 10, 16)}.items():
-        x = pd.DataFrame({"col": col, "ss_set": d[iset], "stab": d[istab], "n": d[inn], "ss": d[iss], "cn": d[18]},
-                         index=pd.DatetimeIndex(t).round("s"))
+        x = pd.DataFrame({"col": col, "ss_set": d[iset].to_numpy(), "stab": d[istab].to_numpy(), "n": d[inn].to_numpy(),
+                          "ss": d[iss].to_numpy(), "cn": d[18].to_numpy()}, index=pd.DatetimeIndex(t).round("s"))
         parts.append(x[(x.stab == 1) & (x.n > 0) & (x.ss > 0.05) & (x.ss < 1.2)])
 if not parts:
     sys.exit("No CCN files read")
@@ -116,6 +116,8 @@ for col in (1, 2):
                 out["r150"] = Nd_pc.loc[t0].iloc[i150] / Nd_dma.loc[t0].iloc[i150]
         rows.append(out)
 R = pd.DataFrame(rows)
+if R.empty:
+    sys.exit("No clear-air block matched: check the CCN times against the sizers (printed above).")
 for s in ("dma", "pcasp"):
     if f"dc_{s}" in R:
         R[f"kappa_{s}"] = kappa(R[f"dc_{s}"], R.ss)
