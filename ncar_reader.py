@@ -135,7 +135,8 @@ def read_cloud_ncar(folder, dmin, dmax, probe="cdp", var=None):
                     lwc = np.nansum(a * w * (np.pi / 6) * (dc * 1e-4) ** 3, axis=1) * 1e6   # cm-3 * cm3 -> g m-3
                     how = f"bins {dmin:g}-{dmax:g} um"
             p = _pos(ds)
-            parts.append(pd.DataFrame({"Nd": nd, "LWC": lwc, **p}, index=t))
+            tc = _1hz(ds["ATX"]) if "ATX" in ds else np.full(len(t), np.nan)       # static temperature, deg C
+            parts.append(pd.DataFrame({"Nd": nd, "LWC": lwc, "T_C": tc, **p}, index=t))
             print(f"  {os.path.basename(f)}: droplets from {pc}{s} ({how})")
     if not parts:
         sys.exit(f"No {probe.upper()} data found in {folder}")

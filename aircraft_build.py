@@ -211,6 +211,12 @@ def _km(lat1, lon1, lat2, lon2):
 
 def cloud_passes(c, a):
     inc = (c["Nd"] >= a.min_nd) & (c["LWC"] >= a.min_lwc)
+    if getattr(a, "min_cloud_temp", None) is not None:
+        if "T_C" not in c:
+            sys.exit("--min-cloud-temp needs a static temperature (T_C) from the cloud reader; this --format has none")
+        cold = inc & ~(c["T_C"] >= a.min_cloud_temp)
+        print(f"  --min-cloud-temp {a.min_cloud_temp:g} C: {int(cold.sum())} of {int(inc.sum())} in-cloud s colder (or no T) dropped")
+        inc = inc & (c["T_C"] >= a.min_cloud_temp)
     s = c[inc]
     if s.empty:
         return pd.DataFrame()
@@ -308,6 +314,9 @@ def main():
     ap.add_argument("--min-lwc", type=float, default=0.05, help="g m-3, in-cloud threshold")
     ap.add_argument("--gap", type=float, default=5.0, help="s, gap allowed inside a cloud pass")
     ap.add_argument("--seg-min", type=int, default=10, help="s, minimum in-cloud seconds per pass")
+    ap.add_argument("--min-cloud-temp", type=float, default=None,
+                    help="deg C; keep only in-cloud seconds at or above this static temperature (liquid-only test for "
+                         "mixed-phase regimes; needs T_C from the reader: --format ncar)")
     ap.add_argument("--max-above-base", type=float, default=300.0, help="m above local cloud base")
     ap.add_argument("--max-dt", type=float, default=1800.0, help="s, time window for base and aerosol")
     ap.add_argument("--max-dist", type=float, default=50.0, help="km between pass and aerosol samples")
