@@ -6,7 +6,8 @@ aircraft_build's pass detection and pairing run unchanged.
 One netCDF file per flight (NCAR/RAF format) holds every probe. The variable names follow RAF conventions,
 <prefix>_<probe location suffix>:
     droplets   CDP       CONCD_*  (cm-3, whole probe), PLWCD_* (g m-3), CCDP_*  (per-channel cm-3, CellSizes in um)
-               FSSP-100  CONCF_*,  PLWCF_*,  CFSSP_*   (older campaigns, e.g. VOCALS C-130; --ncar-cloud-probe fssp)
+               FSSP-100  CONCF_*,  PLWCF_*,  CFSSP_* or CS100_* (older campaigns: VOCALS, RICO, DYCOMS-II C-130;
+                         --ncar-cloud-probe fssp)
     aerosol    UHSAS     CONCU_*,  CUHSAS_*  (~0.06-1 um)
                PCASP     CONCP_*,  CS200_*   (~0.1-3 um; "SPP-200")
     position   GGLAT / GGLON / GGALT (fall back to LAT/LON/ALT and LATC/LONC/GGALTC)
@@ -102,10 +103,11 @@ def read_cloud_ncar(folder, dmin, dmax, probe="cdp", var=None):
             t = pd.DatetimeIndex(ds["Time"].values)
             nd, lwc = _1hz(ds[pc + s]), _1hz(ds[pl + s]) if pl + s in ds else np.full(len(t), np.nan)
             how = "whole probe"
-            if pd_ + s in ds:
-                e, ch = _edges(ds[pd_ + s])
+            pdv = pd_ + s if pd_ + s in ds else ("CS100_" + s if probe == "fssp" and "CS100_" + s in ds else None)
+            if pdv is not None:                     # older RAF files name the FSSP-100 per-channel array CS100_*
+                e, ch = _edges(ds[pdv])
                 if e is not None:
-                    a = _1hz(ds[pd_ + s])[:, ch]
+                    a = _1hz(ds[pdv])[:, ch]
                     lo, hi = np.maximum(e[:-1], dmin), np.minimum(e[1:], dmax)
                     w = np.clip(hi - lo, 0, None) / (e[1:] - e[:-1])            # fraction of each bin in range
                     dc = np.sqrt(e[:-1] * e[1:])
