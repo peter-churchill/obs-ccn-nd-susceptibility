@@ -6,8 +6,8 @@ aerosol sizer of that campaign on the same panel, the same x and y axes on every
     python aircraft_pnsd_overview.py --list       # only the table: which build file stands for which campaign x instrument
 
 Each build in results/aircraft/*.nc with a dNdlogDp variable is one (campaign, instrument) candidate.
-  campaign    from the SOURCES label in plot_s_at_ddelta.py when the build is listed there, else from the first word of
-              the file name (cirpas_<campaign>_* -> <campaign>); campaigns not in SOURCES are drawn last
+  campaign    first word of the file name (cirpas_<campaign>_* -> <campaign>), named and given a regime by the SOURCES
+              entry with the same first word in plot_s_at_ddelta.py; campaigns not in SOURCES are drawn last
   instrument  from the file name (uhsas, pcasp, fims, dma, smps, mergedaerosolsd), else the build settings
               (--ncar-aerosol-probe / --ncar-aerosol-var, --cirpas-aerosol, --racoro-aerosol), else the aerosol folder
               name, else the reader's fixed choice (ACTIVATE / NAAMES / CAMP2Ex SMPS+LAS, ORACLES LDMA+UHSAS,
@@ -80,20 +80,34 @@ def instrument(stem, attrs, dmin):
     return "unknown", f"format={fmt} folder={folder or '-'}"
 
 
-def campaign(stem, listed_tok):
-    path = f"results/aircraft/{stem}_quicklook.csv"
-    src = next((s for s in SOURCES if s[3] == "Aircraft" and re.search(s[0], path)), None)
+def _token(stem):
     toks = stem.lower().split("_")
-    tok = toks[1] if toks[0] == "cirpas" and len(toks) > 1 else toks[0]
-    if src is not None:
-        name = src[1].split(" (")[0].split()[0]
-        listed_tok[tok] = (name, src[2])
-        return tok, name, src[2], True
-    return tok, None, None, False
+    return toks[1] if toks[0] == "cirpas" and len(toks) > 1 else toks[0]
+
+
+def source_names():
+    """token -> (campaign, regime, quality) for every aircraft source in SOURCES (activate_winter -> ACTIVATE)."""
+    names = {}
+    for pat, label, regime, method, quality in SOURCES:
+        if method != "Aircraft":
+            continue
+        stem = re.sub(r"_quicklook.*$", "", pat.lstrip("/").replace("\\", ""))
+        tok = _token(stem)
+        name = CIRPAS_NAME.get(tok, label.split(" (")[0].split()[0]) if stem.startswith("cirpas_") else label.split(" (")[0].split()[0]
+        names.setdefault(tok, (name, regime, quality))
+    return names
+
+
+def campaign(stem, names):
+    path = f"results/aircraft/{stem}_quicklook.csv"
+    listed = any(s[3] == "Aircraft" and re.search(s[0], path) for s in SOURCES)
+    tok = _token(stem)
+    name, regime, quality = names.get(tok, (CIRPAS_NAME.get(tok, tok.upper()), "not in synthesis", ""))
+    return name, regime, quality, listed
 
 
 def collect():
-    rows, specs, listed_tok = [], {}, {}
+    rows, specs, names = [], {}, source_names()
     for f in sorted(glob.glob("results/aircraft/*.nc")):
         stem = os.path.basename(f)[:-3]
         if LEAVE_OUT.search(stem) or stem in DROP:
@@ -113,28 +127,27 @@ def collect():
             n100 = np.nan
             if "CCN" in ds and "diameter" in ds:
                 i = int(np.argmin(np.abs(ds["diameter"].values - 100)))
-                n100 = float(np.nanmedian(ds["CCN"].values[:, i]))
+                c100 = ds["CCN"].values[:, i]
+                n100 = float(np.nanmedian(c100)) if np.isfinite(c100).any() else np.nan
             attrs = dict(ds.attrs)
         x = np.where(x > 0, x, np.nan)
         ok = np.isfinite(x).mean(axis=0) >= 0.5
         if x.shape[0] < MIN_PASSES or not ok.any():
             continue
         inst, how = instrument(stem, attrs, d[ok].min())
-        tok, name, regime, listed = campaign(stem, listed_tok)
+        name, regime, quality, listed = campaign(stem, names)
         with np.errstate(all="ignore"):
             q = np.nanpercentile(x[:, ok], [25, 50, 75], axis=0)
         specs[stem] = (d[ok], q)
-        rows.append(dict(tok=tok, campaign=name, regime=regime, listed=listed, instrument=inst, how=how, build=stem,
+        rows.append(dict(campaign=name, regime=regime, quality=quality, listed=listed, instrument=inst, how=how, build=stem,
                          passes=x.shape[0], D_min=d[ok].min(), D_max=d[ok].max(), N100_median=n100))
     t = pd.DataFrame(rows)
-    for i, r in t[t.campaign.isna()].iterrows():          # unlisted builds take the name of a listed one
-        name, regime = listed_tok.get(r.tok, (CIRPAS_NAME.get(r.tok, r.tok.upper()), "not in synthesis"))
-        t.loc[i, ["campaign", "regime"]] = name, regime
-    # one build per (campaign, instrument): most passes, listed first on ties
-    t = (t.sort_values(["campaign", "instrument", "passes", "listed"], ascending=[True, True, False, False])
+    # one build per (campaign, instrument): most passes; on ties SOURCES-listed, then instrument named in the file name
+    t["named"] = t.how == "file name"
+    t = (t.sort_values(["campaign", "instrument", "passes", "listed", "named"], ascending=[True, True, False, False, False])
           .drop_duplicates(["campaign", "instrument"]))
     t["r_order"] = t.regime.map(lambda g: REGIME_ORDER.index(g) if g in REGIME_ORDER else len(REGIME_ORDER))
-    t = t.sort_values(["r_order", "campaign", "instrument"]).drop(columns=["tok", "r_order"]).reset_index(drop=True)
+    t = t.sort_values(["r_order", "campaign", "instrument"]).drop(columns=["r_order", "named"]).reset_index(drop=True)
     return t, specs
 
 
@@ -158,7 +171,8 @@ def plot(t, specs, out):
             ax.fill_between(d, lo, hi, color=col, alpha=0.18, lw=0)
             ax.plot(d, med, color=col, lw=1.4, label=f"{r.instrument} ({r.passes})")
         ax.set(xscale="log", yscale="log", xlim=XLIM, ylim=YLIM)
-        ax.set_title(f"{c}  ·  {g.regime.iloc[0]}", loc="left")
+        q = g.quality.iloc[0]
+        ax.set_title(f"{c}  ·  {g.regime.iloc[0]}" + (f" ({q})" if q in ("parked", "low", "slope only") else ""), loc="left")
         ax.legend(loc="lower left", handlelength=1.2, borderaxespad=0.2)
         ax.grid(alpha=0.25, which="major", lw=0.4)
     for ax in list(axs.flat)[len(camps):]:
